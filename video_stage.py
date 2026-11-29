@@ -381,6 +381,47 @@ _WHISPER = {}          # (model, device) -> loaded model, so it is loaded once p
 _WHISPER_FAILED = set()  # (model, device) combinations that did not work, not retried for every story
 
 
+_CUDA_PREPARED = []
+
+
+def prepare_cuda() -> None:
+    """Make the CUDA 12 cuBLAS library from the nvidia-cublas-cu12 pip package (requirements-gpu.txt) loadable.
+    CTranslate2, the engine behind faster-whisper, is built for CUDA 12; a machine with only CUDA 13 lacks
+    libcublas.so.12. The library is loaded from inside the virtual environment, so nothing system-wide is needed.
+    Does nothing, quietly, if the package is not installed."""
+    if _CUDA_PREPARED:
+        return
+    _CUDA_PREPARED.append(True)
+    import ctypes
+    for name in ("libcublasLt.so.12", "libcublas.so.12"):    # Lt first: cublas depends on it
+        for base in map(Path, sys.path):
+            lib = base / "nvidia" / "cublas" / "lib" / name
+            if lib.is_file():
+                try:
+                    ctypes.CDLL(str(lib), mode=ctypes.RTLD_GLOBAL)
+                except OSError:
+                    pass
+                break
+
+
+def gpu_status():
+    """(ok, detail) for Whisper on the GPU. ok is None when there is no CUDA GPU to use, so there is nothing to fix."""
+    try:
+        import ctranslate2
+        devices = ctranslate2.get_cuda_device_count()
+    except Exception:
+        return None, "No CUDA GPU found: captions are timed on the CPU."
+    if not devices:
+        return None, "No CUDA GPU found: captions are timed on the CPU."
+    prepare_cuda()
+    import ctypes
+    try:
+        ctypes.CDLL("libcublas.so.12")
+    except OSError:
+        return False, "A GPU is available but CUDA 12 cuBLAS is missing, so Whisper uses the CPU."
+    return True, "Whisper runs on the GPU."
+
+
 def load_audio_16k(path):
     """Mono 16 kHz float samples decoded with ffmpeg. faster-whisper's own decoder calls PyAV options that
     newer PyAV releases removed (open() got an unexpected keyword argument 'metadata_errors')."""
@@ -404,6 +445,8 @@ def whisper_words(audio: Path, model_name: str, device: str):
             continue
         try:
             if key not in _WHISPER:
+                if dev == "cuda":
+                    prepare_cuda()
                 _WHISPER[key] = WhisperModel(model_name, device=dev, compute_type=ctype)
             segments, _ = _WHISPER[key].transcribe(load_audio_16k(audio), word_timestamps=True, language="en")
             words = [(w.word.strip(), w.start, w.end) for seg in segments for w in (seg.words or []) if w.word.strip()]
@@ -412,7 +455,8 @@ def whisper_words(audio: Path, model_name: str, device: str):
         except Exception as e:
             _WHISPER_FAILED.add(key)
             _WHISPER.pop(key, None)
-            print(f"  Whisper on {dev} failed ({str(e)[:120]}), trying next option")
+            hint = " Run: .venv/bin/python -m pip install -r requirements-gpu.txt" if "cublas" in str(e).lower() else ""
+            print(f"  Whisper on {dev} failed ({str(e)[:120]}), trying next option.{hint}")
     return None
 
 

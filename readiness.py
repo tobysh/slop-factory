@@ -51,6 +51,11 @@ def check(se, vs):
     footage = vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT)
     add('Footage', 'videos', bool(footage), f'{len(footage)} clip(s) in {vs.FOOTAGE_DIR.resolve()} (files not decoded).',
         f'Add .mp4, .mkv, .mov, .webm, .avi, or .m4v clips to {vs.FOOTAGE_DIR.resolve()}.')
+    gpu_ok, gpu_detail = vs.gpu_status()
+    if gpu_ok is not None:   # only shown when there is a GPU that could be used
+        add('Whisper GPU', 'videos', gpu_ok, gpu_detail,
+            'Run .venv/bin/python -m pip install -r requirements-gpu.txt (about 580 MB). Without it Whisper uses the CPU.',
+            warning=True)
     add('Opening card', 'videos', package_available('PIL'), 'Pillow image package.',
         'Run .venv/bin/python -m pip install pillow. A text card is used without it.', warning=True)
     add('Caption alignment', 'videos', package_available('faster_whisper'), 'Whisper caption package (model not loaded).',

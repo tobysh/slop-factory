@@ -1,5 +1,5 @@
 {
-  "backend": "hybrid",
+  "backend": "local",
   "local": {
     "url": "http://127.0.0.1:11434",
     "model": "qwen3:8b",
@@ -22,12 +22,15 @@
     "write": "claude-sonnet-5-5",
     "continuity": "claude-sonnet-5-5",
     "score": "claude-sonnet-5-5",
-    "compare": "claude-sonnet-5-5"
+    "compare": "claude-sonnet-5-5",
+    "metadata": "claude-sonnet-5-5"
   },
   "narration": {
-    "local_voice": "am_michael",
+    "local_voice": "bm_george",
     "edge_voice": "en-GB-RyanNeural",
     "rate": "+10%",
-    "backend": "kokoro"
+    "backend": "kokoro",
+    "speed": 1.0,
+    "pitch": 0.0
   }
 }

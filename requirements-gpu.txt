@@ -1,0 +1,5 @@
+# Optional: lets Whisper (caption timing) run on an NVIDIA GPU.
+# faster-whisper's engine (CTranslate2) is built for CUDA 12 and needs libcublas.so.12; machines that only
+# have CUDA 13 do not. This package ships it inside the venv (about 580 MB), and video_stage.py loads it
+# automatically. Nothing is changed outside the venv.
+nvidia-cublas-cu12==12.9.3.13
