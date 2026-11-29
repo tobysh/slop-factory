@@ -336,6 +336,8 @@ def style_voice(audio: Path, words, speed: float, pitch: float):
 
 def voiced(text: str, out_base: Path, backend: str, voice: str, rate: str, speed: float = 1.0, pitch: float = 0.0):
     """synth() followed by the speed and pitch effect. Everything downstream (length limit, captions) sees the final audio."""
+    if speed > 1.0:
+        rate = "+0%"   # the voice speed is the whole speed-up; the older speaking rate would multiply with it
     audio, words = synth(text, out_base, backend, voice, rate)
     return style_voice(audio, words, speed, pitch)
 
@@ -829,7 +831,9 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         text = (head + "\n\n" if head else "") + body
         print(f"[{sid:05d}] {title[:80]}  ({len(body.split())} words, {args.format}, encoder: {enc_name})")
         speed, pitch = getattr(args, "speed", 1.0), getattr(args, "pitch", 0.0)
-        audio, words = voiced(text, work / "narration", args.tts, args.voice, args.rate, speed, pitch)
+        # With a voice speed set, that speed is the whole speed-up: the speaking rate applies only at 1.0x.
+        raw, raw_words = synth(text, work / "narration", args.tts, args.voice, args.rate if speed <= 1.0 else "+0%")
+        audio, words = style_voice(raw, raw_words, speed, pitch)
         dur = duration(audio)
         limit = args.max_seconds if args.format == "vertical" else 0
         long_vertical = False
@@ -838,7 +842,18 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
                   f"uploads; on YouTube it goes on the main feed.")
             limit = 0
             long_vertical = args.format == "vertical"
-        if limit and dur + TAIL_SECONDS > limit:
+        if limit and dur + TAIL_SECONDS > limit and speed > 1.0:
+            # Too long for a Short even at this speed: raise the voice speed itself, from the same raw audio, so
+            # nothing stacks and the voice is not synthesised again.
+            fit = round(speed * (dur + TAIL_SECONDS) / (limit - 0.5) + 0.005, 2)
+            if fit > min(2.0, speed * (1 + MAX_SPEEDUP_PCT / 100)):
+                print(f"  [warn] {dur:.0f}s needs a voice speed of {fit:g}x to fit; left at {speed:g}x")
+            else:
+                print(f"  {dur:.0f}s is over the {limit:.0f}s limit: raising the voice speed from {speed:g}x to {fit:g}x")
+                speed = fit
+                audio, words = style_voice(raw, raw_words, speed, pitch)
+                dur = duration(audio)
+        elif limit and dur + TAIL_SECONDS > limit:
             if args.tts in ("edge", "kokoro"):
                 base = int(re.sub(r"[^\d-]", "", args.rate) or 0)
                 for _ in range(2):  # the rate is not exactly proportional, so check and nudge once more
@@ -847,7 +862,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
                         print(f"  [warn] {dur:.0f}s needs more than +{MAX_SPEEDUP_PCT}% speed to fit; left as is")
                         break
                     print(f"  {dur:.0f}s is over the {limit:.0f}s limit: re-voicing at {pct:+d}% speed")
-                    audio, words = voiced(text, work / "narration", args.tts, args.voice, f"{pct:+d}%", speed, pitch)
+                    audio, words = voiced(text, work / "narration", args.tts, args.voice, f"{pct:+d}%")
                     dur, base = duration(audio), pct
                     if dur + TAIL_SECONDS <= limit:
                         break

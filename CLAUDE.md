@@ -74,6 +74,8 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   `--pitch`, `narration.speed/pitch`). Word timings are always rescaled or re-measured on the final audio so
   captions stay in sync; `voice_speed` is stored in each video's json and `calibrate_wpm()` normalises by it.
   Call `voiced()`, not `synth()`, anywhere that produces narration for a video.
+  Voice speed is the total speed-up: the `rate` setting is ignored when speed > 1, and the fit-to-length step
+  raises the speed (re-styling the raw audio) instead of the rate. Footage is never time-scaled (a test guards it).
 - Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
   has historically been the most common reason.
 - File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like

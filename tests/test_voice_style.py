@@ -1,12 +1,15 @@
 """Post-synthesis voice speed and pitch, and keeping captions locked to the faster audio. Offline (needs ffmpeg)."""
 import json
 import os
+import random
 import shutil
 import sqlite3
 import tempfile
 import unittest
 import wave
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -164,3 +167,85 @@ class CalibrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VoiceSpeedIsTheWholeSpeedUpTests(unittest.TestCase):
+    """The voice speed must not multiply with the older speaking rate or with the fit-to-length step."""
+
+    def test_rate_is_ignored_when_a_voice_speed_is_set(self):
+        seen = []
+        with patch.object(vs, "synth", side_effect=lambda t, b, backend, voice, rate: seen.append(rate) or (Path("a.wav"), None)), \
+             patch.object(vs, "style_voice", side_effect=lambda a, w, s, p: (a, w)):
+            vs.voiced("t", Path("n"), "kokoro", "v", "+10%", 1.3, 0.0)
+            vs.voiced("t", Path("n"), "kokoro", "v", "+10%", 1.0, 0.0)
+        self.assertEqual(seen, ["+0%", "+10%"])          # the rate still applies at normal voice speed
+
+    def make_video(self, speed, raw_seconds, limit=180.0):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        styled, synth_rates, out = [], [], StringIO()
+        con = se.open_db(str(root / "s.db"))
+        con.execute("INSERT INTO stories (genre, title, body, status, scores) VALUES ('horror','Title','one two three','approved','{}')")
+        con.commit()
+        con.close()
+        args = SimpleNamespace(format="vertical", tts="silent", voice=None, rate="+10%", max_seconds=limit, read_title=False,
+                               whisper_model="tiny", device="cpu", card="off", card_name="S", title_secs=0.0, cuts="continuous",
+                               clip_min=18.0, clip_max=40.0, max_wait=15.0, crop_x=0.5, music_volume=0.1, font="Sans",
+                               speed=speed, pitch=2.0)
+
+        def fake_style(raw, words, s, p):
+            styled.append(s)
+            return raw, words
+        with patch.object(vs, "VIDEO_DIR", root / "v"), patch.object(se, "DB_PATH", root / "s.db"), \
+             patch.object(vs, "synth", side_effect=lambda t, b, be, v, rate: synth_rates.append(rate) or (root / "a.wav", [])), \
+             patch.object(vs, "style_voice", side_effect=fake_style), \
+             patch.object(vs, "duration", side_effect=lambda p: raw_seconds / styled[-1]), \
+             patch.object(vs, "plan_segments", return_value=[(Path("f.mp4"), 0.0, 10.6)]), \
+             patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")), \
+             patch.object(vs.metadata, "enrich", side_effect=lambda m, *a, **k: m.update(upload_title="T", hashtags=[]) or m), \
+             patch("sys.stdout", out):
+            vs.make_video(1, args, "cpu", [], [Path("f.mp4")], {}, [], random.Random(1))
+        return styled, synth_rates, out.getvalue(), json.loads(next((root / "v").glob("*.json")).read_text())
+
+    def test_the_set_speed_is_the_final_speed_and_rate_does_not_stack(self):
+        styled, rates, _, meta = self.make_video(1.3, raw_seconds=170 * 1.3)      # 170 s at 1.3x: fits
+        self.assertEqual((styled, rates), ([1.3], ["+0%"]))
+        self.assertEqual(meta["voice_speed"], 1.3)
+
+    def test_too_long_raises_the_voice_speed_from_the_same_audio_without_resynthesising(self):
+        styled, rates, text, meta = self.make_video(1.3, raw_seconds=200 * 1.3)   # 200 s at 1.3x: over the limit
+        self.assertEqual(len(rates), 1)                         # synthesised once
+        self.assertEqual(len(styled), 2)
+        self.assertGreater(styled[1], 1.3)
+        self.assertLessEqual(260 / styled[1] + vs.TAIL_SECONDS, 180.0)
+        self.assertEqual(meta["voice_speed"], styled[1])        # the speed actually used is what is recorded
+        self.assertIn("raising the voice speed", text)
+
+    def test_a_story_far_too_long_for_a_short_is_not_forced_faster(self):
+        styled, _, text, meta = self.make_video(1.3, raw_seconds=400 * 1.3)
+        self.assertEqual(styled, [1.3])                   # posts as a regular video; the voice speed stays as set
+        self.assertIn("long-form", text)
+        self.assertEqual(meta["voice_speed"], 1.3)
+
+
+class FootageSpeedTests(unittest.TestCase):
+    def test_footage_is_never_time_scaled(self):
+        captured = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = cmd
+            return SimpleNamespace(returncode=0, stderr="")
+        segs = [(Path("a.mp4"), 3.0, 20.0), (Path("b.mp4"), 1.0, 15.0)]
+        with patch.object(vs.subprocess, "run", side_effect=fake_run):
+            vs.render(segs, Path("voice.wav"), None, "subs.ass", 1080, 1920, 0.5, ["-c:v", "libx264"], Path("out.mp4"),
+                      35.0, Path("."), 0.08)
+        cmd = captured["cmd"]
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        for forbidden in ("setpts", "minterpolate", "atempo", "framerate"):
+            self.assertNotIn(forbidden, graph)
+        for flag in ("-itsscale", "-r"):
+            self.assertNotIn(flag, cmd)
+        self.assertEqual(graph.count("fps=30"), 2)         # one constant frame-rate conversion per clip, nothing else
+        for i in range(2):                                        # each clip is read at its real length from its real start
+            at = cmd.index(str(segs[i][0]))
+            self.assertEqual(cmd[at - 6: at - 1], ["-ss", f"{segs[i][1]:.3f}", "-t", f"{segs[i][2]:.3f}", "-an"])

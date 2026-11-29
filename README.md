@@ -134,8 +134,10 @@ when available and a plain ffmpeg method otherwise.
 
 Captions are timed from the sped-up audio (and show two words at a time when the speed is 1.25 or
 more), and the story length target follows the speed: the same number of minutes needs more words, which
-the measured speaking rate picks up automatically. Speed multiplies with the older **Speaking rate**
-setting, so set that back to Normal when using it.
+the measured speaking rate picks up automatically. The voice speed is the **whole** speed-up: the older
+**Speaking rate** setting applies only when voice speed is Normal, and if a story would run over the 3 minute
+limit, the voice speed itself is raised just enough to fit (from the same audio, not stacked on anything). The
+background footage always plays at normal speed.
 
 ## File names
 
