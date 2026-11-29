@@ -303,6 +303,16 @@ _WHISPER = {}          # (model, device) -> loaded model, so it is loaded once p
 _WHISPER_FAILED = set()  # (model, device) combinations that did not work, not retried for every story
 
 
+def load_audio_16k(path):
+    """Mono 16 kHz float samples decoded with ffmpeg. faster-whisper's own decoder calls PyAV options that
+    newer PyAV releases removed (open() got an unexpected keyword argument 'metadata_errors')."""
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000",
+                          "-f", "f32le", "-"], capture_output=True)
+    if raw.returncode or not raw.stdout:
+        raise RuntimeError(f"ffmpeg could not decode {path}: {raw.stderr.decode(errors='replace')[-300:]}")
+    return np.frombuffer(raw.stdout, dtype=np.float32)
+
+
 def whisper_words(audio: Path, model_name: str, device: str):
     """[(word, start, end)] from faster-whisper, or None if it is not installed or fails."""
     try:
@@ -317,7 +327,7 @@ def whisper_words(audio: Path, model_name: str, device: str):
         try:
             if key not in _WHISPER:
                 _WHISPER[key] = WhisperModel(model_name, device=dev, compute_type=ctype)
-            segments, _ = _WHISPER[key].transcribe(str(audio), word_timestamps=True, language="en")
+            segments, _ = _WHISPER[key].transcribe(load_audio_16k(audio), word_timestamps=True, language="en")
             words = [(w.word.strip(), w.start, w.end) for seg in segments for w in (seg.words or []) if w.word.strip()]
             print(f"  captions timed with Whisper ({model_name}) on {dev}")
             return words
@@ -767,7 +777,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         elif args.tts != "silent":
             words = whisper_words(audio, args.whisper_model, args.device)
             if not words:
-                print("  no word timings from the voice engine or Whisper: captions timed by estimate (drifts a little)")
+                print("  [warn] no word timings from the voice engine or Whisper: captions are timed by estimate and will drift behind the voice. Install faster-whisper and check for errors above.")
         if not words:
             words = estimate_words(text, dur)
         # The headline is on screen while it is read, so captions start after it
