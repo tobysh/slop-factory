@@ -169,9 +169,10 @@ CRAFT = """- This is real horror: psychological or body horror in the style of o
 - Body horror is clinical and precise, never gory: a measured description of a change (what it looks
   like, where, how it differs from yesterday) is more disturbing than blood. No graphic injury, mutilation
   or gore, no self-harm, no harm to children.
-- Open on the ordinary, then one detail that is off. Give that detail a precise, checkable specific (the
-  time, the number of steps, the exact words said, what was in the second chair) rather than a vague
-  feeling. Specifics are what make it unsettling; adjectives like 'creepy' and 'eerie' are not.
+- Open on the wrongness itself, in the first sentence (see the hook rules), then fill in the ordinary world
+  around it. Give that detail a precise, checkable specific (the time, the number of steps, the exact
+  words said, what was in the second chair) rather than a vague feeling. Specifics are what make it
+  unsettling; adjectives like 'creepy' and 'eerie' are not.
 - Establish a rule or pattern of the wrongness early, then escalate by breaking it, tightening it or
   showing the narrator has misunderstood it. Each paragraph shows a new, worse implication.
 - Restraint beats gore. Imply the threat, show it for one sentence, then cut away. Never describe the
@@ -209,9 +210,11 @@ PREMISE_NOTE = ("For horror, the 'twist' field must be the concrete climax and s
                 "final scene, what it costs them, and the last specific image. A vague realisation ('they realise "
                 "they were being watched') is not enough.")
 
-HEADLINE = ("a short, plain, unsettling first-person title, 8-18 words, in the style of no-sleep forum posts. "
-            "State one specific wrong detail flatly, without exclamation marks and without explaining it "
-            "(e.g. 'The Night Guard Told Me Never To Count The Cars In Bay Nine. I Counted Eleven.')")
+HEADLINE = ("a shocking first-person title, 8-18 words, in the style of no-sleep forum posts. Lead with the most "
+            "disturbing specific fact and make the stakes clear: a time, a number, a person, what changed. State it "
+            "plainly, with no exclamation marks, and never explain it. It must be something the story really "
+            "contains, and it must not be gory "
+            "(e.g. 'My Wife Has Been Dead For Three Weeks. She Still Makes My Coffee Every Morning.')")
 
 GENRE_TEXT = (
     "first-person psychological or body horror in the style of online no-sleep forums. An ordinary narrator "
@@ -223,8 +226,8 @@ GENRE_TEXT = (
 
 RUBRIC_NOTE = """
 This story is HORROR for a no-sleep style channel. Judge it as horror, not as a drama:
-- hook: a specific, flatly stated wrong detail beats a generic scare. The horror should be intimate: it
-  happens to the narrator's mind, memory, identity or body.
+- hook: a specific, flatly stated wrong detail beats a generic scare, and it must be shocking enough to stop a
+  scroll. The horror should be intimate: it happens to the narrator's mind, memory, identity or body.
 - twist: score the climax and final sting. It needs an in-scene climax where the narrator does something
   decisive and loses something irreversible, then a short unsettling sting. Leaving the entity unexplained
   is fine and should not be penalised. Score LOW for an ending that is only a realisation or a description,

@@ -89,6 +89,11 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   waking-up reset, epilogue or passive realisation.
 - A closing viewer question is spoken as its own block after a longer pause
   (`local_narration.speech_plan`, `VIDEO_QUESTION_PAUSE`, default 1.1 s).
+- Hooks: `HOOK_RULES` asks every writer for a cold open (the most shocking specific moment, first sentence
+  12 words or fewer, honest and never graphic). Headlines, premise hooks, beat 1, the rubric and the upload
+  title use the same idea. `hook_problem()` mechanically rejects blatant weak openers (over 20 words or filler
+  like "So" / "My name is") as `weak_hook` and routes them to a one-sentence repair. Sensational must stay
+  truthful: platforms demonetise deceptive hooks and graphic content.
 - Comment bait: every story can plant small petty details (`bait_rules`), and with probability
   `STORY_WILD_BAIT` (default 0.35, also `wild_bait` in config.json) one "wild detail" that viewers will
   argue is made up (`WILD_BAIT`, per genre). Rolled once per story in `process()` and kept across

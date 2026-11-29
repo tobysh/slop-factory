@@ -132,8 +132,9 @@ Opening of the story: {opening}
 Rules for the title:
 - At most {TITLE_TARGET} characters. Put the strongest hook and the most searchable words in the first 40
   characters: feeds cut the rest off.
-- A curiosity gap without lying: promise one specific, intriguing thing the story really delivers. Never give away
-  the ending. Prefer one concrete detail over generic drama.
+- Bold and sensational: lead with the most shocking fact or the highest stakes, with one concrete detail (a
+  number, a time, an exact phrase) and a curiosity gap. It must be something the story really delivers, never
+  a lie or a bait-and-switch, and never graphic. Do not give away the ending.
 - Plain words, no emojis, no ALL CAPS, no hashtags, no 'Part 1'. Do not say the story is true, real or
   something that happened, and do not ask people to like, share or subscribe.
 - No real people or brands.

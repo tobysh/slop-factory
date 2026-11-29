@@ -225,9 +225,11 @@ HEADLINES = {
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
 # Kept short: the headline is read aloud first and eats into the three-minute budget.
-DEFAULT_HEADLINE = ("a viral-post style headline, 12-22 words, Title Case, first person, that sets up the "
-                    "situation and teases the payoff without giving it away (e.g. 'My Family Moved Away "
-                    "Without Telling Me. Twelve Years Later, They Want To Reconnect.')")
+DEFAULT_HEADLINE = ("a viral-post style headline, 12-22 words, Title Case, first person. Lead with the most shocking "
+                    "fact or consequence, include one specific detail (a number, a time, an exact phrase) and make the "
+                    "stakes clear, teasing the payoff without giving it away. Bold, never vague, and it must be "
+                    "something the story really delivers (e.g. 'My Boss Fired Me In Front Of Everyone. Forty Minutes "
+                    "Later, The Entire Board Was Asking For Me.')")
 
 SAFETY_RULES = (
     "All characters and events are fictional. No identifiable real people, real tragedies or real brands as villains. "
@@ -276,6 +278,19 @@ def craft_for(genre):
     """Horror needs dread and an unresolved ending, the opposite of the conflict-and-closure default."""
     return horror_seeds.CRAFT if genre == "horror" else STORY_CRAFT
 
+
+HOOK_RULES = """- The hook decides whether anyone keeps watching. Open with a cold open: the single most shocking, specific
+  moment or claim in the story, at its point of highest tension, not the set-up. The first sentence is twelve
+  words or fewer, plain and concrete (an exact time, number, person or quoted line works well) and raises a
+  question the viewer needs answered. The second sentence makes that question worse or raises the stakes. Say
+  who and where only after the hook. Examples of the strength wanted, never to be reused: "At 3:07 a.m. my
+  daughter told me who was standing behind me." "The bride's father read my bank statement aloud." "I counted
+  the guests at my own wedding. There was one too many."
+- Be bold and sensational, but honest: the story must deliver everything the hook promises, and the hook must
+  never be graphic or gory. Never open with a greeting, 'So', 'Let me tell you', 'I never thought', your name or
+  age, the weather, a date, a general statement, or waking up. Do not use the stock phrase 'I told myself it
+  was just...'.
+"""
 
 SCORE_KEYS = ["hook", "twist", "pacing", "voice", "tts"]
 
@@ -734,7 +749,7 @@ Vary the setting, narrator, and type of twist across the batch. Avoid cliches su
 coming from inside the house'.
 
 Return JSON: {{"premises": [{{"premise": "one sentence: who, where, what happens",
-"twist": "one sentence: the turn or ending", "hook": "the strongest possible first line"}}]}}"""
+"twist": "one sentence: the turn or ending", "hook": "a cold-open first line, twelve words or fewer, stating the most shocking moment concretely"}}]}}"""
     data = ask_json(system, user, PREMISE_SCHEMA, EFFORT["premises"], model=MODELS["premises"], stage="premises")
     items = data.get("premises") if isinstance(data, dict) else data
     if not isinstance(items, list):
@@ -780,7 +795,8 @@ Twist/ending: {premise['twist']}
 First write a short CAST AND FACTS list: every named character with age and relationship, key places,
 dates, numbers and objects that must stay consistent. Then give one line per beat, numbered "1." "2." and so
 on. Each beat adds a new fact, complication or escalation;
-none may repeat the previous beat. Plant a detail early that the ending pays off. Place a
+none may repeat the previous beat. Beat 1 is the cold open: the most shocking moment, in one concrete line,
+then the story fills in how it came to this. Plant a detail early that the ending pays off. Place a
 small reversal or false relief about two-thirds through. Include 2-3 moments of specific
 sensory detail. Plan the key spoken exchanges and clear transitions between scenes.
 {beats_ending}
@@ -1025,7 +1041,7 @@ Rules:
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers and
   abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, part numbers or stage directions.
 - Dramatise with scenes, dialogue and concrete detail; never summarise.
-{craft_for(genre)}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes", wild=wild and i == parts // 2)}- {SAFETY_RULES}
+{HOOK_RULES if first else ""}{craft_for(genre)}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes", wild=wild and i == parts // 2)}- {SAFETY_RULES}
 """ + (f"""- The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "part one of the story"{bait_json}}}""" if first else
@@ -1134,7 +1150,7 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
         if words > SHORT_FORM_MAX_WORDS
         else "This is a vertical short-form video and viewers swipe away within seconds. The headline is "
              "shown on screen and read aloud first, so the body must NOT repeat it: the first sentence jumps "
-             "straight into the action (fifteen words or fewer). No scene-setting preamble. Every paragraph "
+             "straight into the action (twelve words or fewer). No scene-setting preamble. Every paragraph "
              "adds a new development or raises the stakes. "
              + (horror_seeds.ENDING_RULE if genre == "horror" else
                 "Resolve the twist and show a brief, concrete aftermath before the final line, "
@@ -1159,7 +1175,7 @@ Rules:
   and abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, or stage directions.
 - Concrete, specific details over generic ones. No cliche phrases like 'little did I know'
   or 'I should have listened'.
-{craft_for(genre)}{engagement_rules(words)}{bait_rules(words, genre, wild=wild)}- {SAFETY_RULES}
+{HOOK_RULES}{craft_for(genre)}{engagement_rules(words)}{bait_rules(words, genre, wild=wild)}- {SAFETY_RULES}
 - The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "the story text, not repeating the headline"{bait_json}}}"""
@@ -1167,6 +1183,36 @@ Return JSON: {{"title": "the headline", "body": "the story text, not repeating t
                      validate=lambda d: need_text(d, "title", "body"))
     story = expand_local_draft(story, words, user, STORY_SCHEMA)
     return {"title": story["title"].strip(), "body": story["body"].strip(), "comment_bait": bait_list(story)}
+
+
+HOOK_MAX_WORDS = 20   # the prompt asks for twelve; this only catches openings that clearly ignore it
+WEAK_OPENER = re.compile(
+    r"^(so|well|okay|ok|hi|hey|hello|let me|i need to|i have to|i never (thought|expected|imagined)|"
+    r"this (is|was) (a|the|my)|it (all )?(started|began)|my name is|i(?:'m| am) (a|an|\d)|when i was|once upon|"
+    r"i (woke|wake) up|(last|this) (year|month|week|summer|winter|spring|fall|autumn))\b", re.I)
+
+
+def first_sentence(body):
+    """The opening sentence, or None when no sentence end appears early (then it cannot be judged)."""
+    text = " ".join(body.split())
+    m = re.search(r"[.!?][\"'\u201d)]*(\s|$)", text[:400])
+    return text[: m.end()].strip() if m else None
+
+
+def hook_problem(body, genre=""):
+    """Why the opening is clearly weak, or '' if it is acceptable. Objective checks only; taste is the scorer's job."""
+    if genre == "askreddit":   # these open with a spoken 'Story 1.' label, then the first answer
+        return ""
+    sentence = first_sentence(body)
+    if not sentence:
+        return ""
+    words = len(sentence.split())
+    if words > HOOK_MAX_WORDS:
+        return f"The first sentence is {words} words; the hook should be about twelve."
+    opener = WEAK_OPENER.match(sentence.lstrip("\"'\u201c "))
+    if opener:
+        return f"The story opens with filler ('{opener.group(0)}...') instead of its most shocking moment."
+    return ""
 
 
 def worth_repairing(scores):
@@ -1220,7 +1266,9 @@ def repair_story(genre, story, words, feedback, allow_none=False):
 
 RUBRIC = """Score the story from 1 to 10 on each, being strict (7 = genuinely good, 5 = mediocre,
 below 5 = weak). Most drafts should NOT get 8+.
-- hook: does the first sentence make you want to keep listening?
+- hook: do the first two sentences stop a scroll? They must be shocking, specific and raise a question the
+  listener needs answered. Score 4 or below if the story opens with scene-setting, background, a greeting, a
+  general statement or a quiet observation; give 7 or more only if a stranger would stop swiping.
 - twist: is the ending surprising yet earned, and not a cliche?
 - pacing: no filler or repetition, escalates steadily across ~{words} words, holds attention to the end
 - voice: natural spoken rhythm, distinct character voices, sharp direct dialogue; speakers and
@@ -1558,6 +1606,17 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 repair_kind = "length"
                 reject("wrong_length", p, p_vec, story, feedback=notes)
                 explain_rejection("wrong_length", notes)
+                continue
+
+            weak = hook_problem(story["body"], genre)
+            if weak:
+                notes = (weak + " Change only the opening: start on the single most shocking, specific moment, in twelve "
+                         "words or fewer, followed by a sentence that raises the stakes. Keep everything else.")
+                # A one-sentence edit is far cheaper than a rewrite, so it gets the repair when it is still available.
+                repair_pending = not repair_used and draft < max_drafts
+                repair_kind = "hook"
+                reject("weak_hook", p, p_vec, story, feedback=notes)
+                explain_rejection("weak_hook", notes)
                 continue
 
             s_vec = emb.embed(story["body"])

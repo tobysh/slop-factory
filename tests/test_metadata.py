@@ -110,7 +110,7 @@ class EnrichTests(unittest.TestCase):
         metadata.generate("Headline", "horror", body, capture)
         self.assertIn("w149", seen["user"])
         self.assertNotIn("w150", seen["user"])                     # only the opening is sent
-        for needle in ("curiosity gap", "Never give away", "true, real"):
+        for needle in ("sensational", "curiosity gap", "give away the ending", "true, real"):
             self.assertIn(needle, seen["user"])
 
     def test_metadata_is_a_cheap_stage_in_hybrid_mode(self):
