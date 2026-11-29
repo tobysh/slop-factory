@@ -41,11 +41,33 @@ class MakeVideoTests(unittest.TestCase):
         for p in (patch.object(vs, "VIDEO_DIR", self.vdir), patch.object(se, "DB_PATH", root / "s.db"),
                   patch.object(vs, "synth", side_effect=lambda *a, **k: (root / "a.wav", [])),
                   patch.object(vs, "duration", return_value=10.0),
-                  patch.object(vs, "plan_segments", return_value=[(Path("f.mp4"), 0.0, 10.6)])):
+                  patch.object(vs, "plan_segments", return_value=[(Path("f.mp4"), 0.0, 10.6)]),
+                  # metadata.enrich makes a model call; tests must never reach a real backend
+                  patch.object(vs.metadata, "enrich", side_effect=self.fake_enrich)):
             p.start()
             self.addCleanup(p.stop)
         self.con = se.open_db(se.DB_PATH)
         self.con.close()
+
+    @staticmethod
+    def fake_enrich(meta, genre, body, *args, **kwargs):
+        meta.update(upload_title="Fake Title", hashtags=["#horrorstories", "#shorts"], title_source="model")
+        return meta
+
+    def test_metadata_is_stored_in_the_video_json(self):
+        sid = self.add_story("{}")
+        with patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
+            self.run_video(sid)
+        meta = json.loads((self.vdir / f"{sid:05d}.json").read_text())
+        self.assertEqual((meta["upload_title"], meta["hashtags"]), ("Fake Title", ["#horrorstories", "#shorts"]))
+
+    def test_metadata_failure_never_loses_the_video(self):
+        sid = self.add_story("{}")
+        with patch.object(vs.metadata, "enrich", side_effect=RuntimeError("model offline")), \
+             patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
+            self.run_video(sid)
+        self.assertTrue((self.vdir / f"{sid:05d}.mp4").is_file())
+        self.assertNotIn("upload_title", json.loads((self.vdir / f"{sid:05d}.json").read_text()))
 
     def add_story(self, scores):
         con = se.open_db(se.DB_PATH)

@@ -55,7 +55,7 @@ def installed_models(url):
 
 def chat(url, model, context, system, user, schema, max_tokens, stage, timeout):
     url, model, context = validate_options(url, model, context)
-    budget = {'score': 1024, 'compare': 1024, 'continuity': 2048, 'premises': 4096, 'beats': 4096}.get(stage, 8192)
+    budget = {'score': 1024, 'compare': 1024, 'continuity': 2048, 'premises': 4096, 'beats': 4096, 'metadata': 1024}.get(stage, 8192)
     payload = {
         'model': model,
         'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],

@@ -80,7 +80,7 @@ STOP = threading.Event()  # set by the web UI to stop a run early
 MODEL = os.environ.get("STORY_MODEL", "claude-sonnet-5-5")
 # Optionally use a different model per step, e.g. STORY_MODEL_WRITE=claude-opus-5-5 to spend more only on the writing.
 # Steps: premises, beats, write, score, compare. Anything unset uses STORY_MODEL.
-MODELS = {k: os.environ.get(f"STORY_MODEL_{k.upper()}") or MODEL for k in ("premises", "beats", "write", "continuity", "score", "compare")}
+MODELS = {k: os.environ.get(f"STORY_MODEL_{k.upper()}") or MODEL for k in ("premises", "beats", "write", "continuity", "score", "compare", "metadata")}
 DB_PATH = os.environ.get("STORY_DB", "stories.db")
 OUT_DIR = Path(os.environ.get("STORY_OUT", "out"))
 # "api" = Anthropic API key (pay per token). "cli" = Claude Code's `claude -p`, which
@@ -99,7 +99,7 @@ SAMPLES_PER_PROMPT = int(os.environ.get("STORY_SAMPLES_PER_PROMPT", "2"))
 # thinking counts against max_tokens, so small calls use a low effort.
 EFFORT = {k: os.environ.get(f"STORY_EFFORT_{k.upper()}", v) for k, v in
           {"premises": "medium", "beats": "medium", "write": "medium", "continuity": "medium", "score": "low",
-            "compare": "low"}.items()}
+            "compare": "low", "metadata": "low"}.items()}
 MAX_TOKENS = 16000
 
 PREMISE_SIM_MAX = float(os.environ.get("STORY_PREMISE_SIM") or app_config.DEFAULTS.get("premise_sim", 0.78))    # reject premise if cosine similarity to any past premise is above this
@@ -456,7 +456,7 @@ def backend_for_stage(stage):
     if BACKEND == "hybrid":
         if stage == "write":
             return "cli"
-        if stage in ("premises", "beats", "continuity", "score", "compare"):
+        if stage in ("premises", "beats", "continuity", "score", "compare", "metadata"):
             return "local"
         raise ValueError(f"Unknown hybrid stage: {stage}")
     return BACKEND

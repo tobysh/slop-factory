@@ -263,12 +263,12 @@ def _access_token():
 def video_resource(meta, cfg):
     """The metadata sent with the upload. The AI/synthetic disclosure comes from the render step."""
     yt = cfg["youtube"]
-    title = meta["title"][:100]
+    title = (meta.get("upload_title") or meta["title"])[:100]
     description = meta.get("description", "")
     if meta.get("shorts_eligible") and "#shorts" not in description.lower():
         description += "\n#Shorts"
     return {
-        "snippet": {"title": title, "description": description[:4900], "tags": list(meta.get("tags", []))[:15],
+        "snippet": {"title": title, "description": description[:4900], "tags": list(meta.get("search_tags") or meta.get("tags", []))[:15],
                     "categoryId": str(yt["category"]), "defaultLanguage": "en", "defaultAudioLanguage": "en"},
         "status": {"privacyStatus": yt["privacy"], "selfDeclaredMadeForKids": False,
                    "containsSyntheticMedia": bool(meta.get("synthetic_media_disclosure", True))},

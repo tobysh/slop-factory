@@ -72,6 +72,7 @@ import numpy as np
 
 import story_engine as se
 import local_narration as local_tts
+import metadata
 
 NARRATION = {
     "backend": os.environ.get("VIDEO_TTS", "kokoro" if local_tts.ready() else "edge"),
@@ -849,6 +850,11 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         "tiktok_rewards_eligible": total >= TIKTOK_REWARDS_MIN,
         "tags": tags,
     }
+    try:  # a platform title, hashtags and captions; a failure here must never lose the rendered video
+        metadata.enrich(meta, genre, body)
+        print(f"  title: {meta['upload_title']}  {' '.join(meta['hashtags'])}")
+    except Exception as e:
+        print(f"  [warn] could not generate title and hashtags: {type(e).__name__}: {e}")
     meta_path = out.with_suffix(".json")
     meta_tmp = meta_path.with_name(meta_path.name + ".tmp")
     meta_tmp.write_text(json.dumps(meta, indent=2))

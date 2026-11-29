@@ -63,7 +63,7 @@ def install_defaults():
         "narration": {"backend": "VIDEO_TTS", "local_voice": "KOKORO_VOICE",
                       "edge_voice": "VIDEO_VOICE", "rate": "VIDEO_RATE"},
         "models": {key: f"STORY_MODEL_{key.upper()}" for key in
-                   ("premises", "beats", "write", "continuity", "score", "compare")},
+                   ("premises", "beats", "write", "continuity", "score", "compare", "metadata")},
     }
     def install(values, names):
         for key, name in names.items():

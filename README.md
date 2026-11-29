@@ -123,6 +123,23 @@ Never deleted: `footage/`, `music/`, `samples/`, `models/`, `config.json`, `secr
 anything already uploaded to YouTube. Wiping upload history means a story could be uploaded a
 second time. Wiping premise memory lets later batches repeat old ideas.
 
+## Titles and hashtags
+
+Each rendered video's `videos/NNNNN.json` now also has `upload_title` (a hook of about 70
+characters with the strongest words first), `hashtags` (3 to 5: one specific to the story,
+evergreen genre tags, and your trending tags), `search_tags`, a rebuilt `description`, and
+ready-to-paste `captions` for TikTok and Instagram. The original headline stays in `title`.
+The YouTube upload uses `upload_title` and `search_tags` automatically.
+
+The title comes from one short model call (the local model in hybrid mode); if that fails or
+the title is unusable (too long, shouting, emoji, or a claim that the story is true), a safe
+fallback is used and `title_source` says `fallback`. Backfill existing videos with
+`python metadata.py --all` (`--force` redoes them).
+
+Nothing here can see what is trending right now. Add tags you see rising to `config.json`:
+`"metadata": {"trending_tags": ["#storytok", "#newtrend"]}`. They are mixed in automatically.
+Tags are kept few and relevant on purpose, since platforms penalise misleading ones.
+
 ## Publishing
 
 Rendered videos go through a queue: `rendered -> review -> approved -> uploaded`.
