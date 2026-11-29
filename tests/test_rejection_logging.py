@@ -34,6 +34,7 @@ class RejectionLoggingTests(unittest.TestCase):
             stack.enter_context(patch.object(se, 'load_samples', return_value=[]))
             stack.enter_context(patch.object(se, 'propose_premises', side_effect=premises))
             stack.enter_context(patch.object(se, 'write_story', side_effect=[short, full, full]))
+            stack.enter_context(patch.object(se, 'repair_story', return_value=full))  # continuity -> targeted repair
             stack.enter_context(patch.object(se, 'check_continuity', side_effect=[['The key changes hands without explanation.'], []]))
             stack.enter_context(patch.object(se, 'score_story', return_value=scores))
             stack.enter_context(patch.object(se, 'CONTINUITY_CHECK', True))

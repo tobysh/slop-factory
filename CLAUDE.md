@@ -60,7 +60,13 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
 - Words per minute come from `calibrate_wpm()`: the median of rendered videos, or
   `STORY_WPM`, or 170 as a fallback. Short-form drafts pass `length_ok()` when they fit
   62–176 s spoken and are 60–125% of the target; long-form uses ±18% of the target
-  words. Local models are asked for 1.35× the words (`STORY_LOCAL_OVERSHOOT`).
+  words. The top bound allows a 10% narration speed-up (`STORY_SHORT_SPEEDUP`). Local
+  models are asked for 1.35× the words (`STORY_LOCAL_OVERSHOOT`), Claude for 0.88×
+  (`STORY_CLAUDE_LENGTH_FACTOR`), because it overshoots.
+- Near-miss lengths and continuity reports go to `repair_story` (small edits), not full
+  rewrites. A continuity repair may decline (`allow_none`), and the checker isn't rerun.
+  `verified_issues()` drops continuity issues whose quotes don't appear in the story:
+  qwen3:8b invents contradictions.
 - Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
   has historically been the most common reason.
 - Videos render to `NNNNN.part.mp4` and are renamed when finished. Never write

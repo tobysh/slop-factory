@@ -59,10 +59,10 @@ class AcceptanceTests(unittest.TestCase):
             self.assertTrue(se.length_ok(200, 'T', body(122)))    # 62.1s
             self.assertEqual(se.length_bounds(200, 'T'), (122, 250))  # upper bound: 125% of target
             self.assertFalse(se.length_ok(200, 'T', body(251)))
-            self.assertEqual(se.length_bounds(459, 'T'), (276, 349))  # lower: 60% of target; upper: platform
+            self.assertEqual(se.length_bounds(459, 'T'), (276, 385))  # lower: 60% of target; upper: platform + 10% speed-up
             self.assertFalse(se.length_ok(459, 'T', body(275)))
-            self.assertTrue(se.length_ok(459, 'T', body(349)))    # 175.6s
-            self.assertFalse(se.length_ok(459, 'T', body(350)))   # 176.1s
+            self.assertTrue(se.length_ok(459, 'T', body(385)))    # 193.6s = 176s x 1.1
+            self.assertFalse(se.length_ok(459, 'T', body(386)))
 
     def test_long_form_keeps_word_tolerance(self):
         words = 3000
@@ -74,7 +74,7 @@ class LocalOvershootTests(unittest.TestCase):
     def test_prompt_asks_for_more_locally_only(self):
         premise = {'premise': 'A door moves.', 'twist': 'It follows her.'}
         story = {'title': 'The Door', 'body': ' '.join(['w'] * 450), 'comment_bait': []}
-        for backend, expected in [('local', '620 BODY words'), ('api', '459 BODY words')]:
+        for backend, expected in [('local', '620 BODY words'), ('api', '404 BODY words')]:
             with self.subTest(backend=backend), patch.object(se, 'BACKEND', backend), patch.object(se, 'WPM', 170), \
                  patch.object(se, 'LOCAL_WORD_OVERSHOOT', 1.35), patch.object(se, 'ask_json', return_value=story) as ask:
                 se.write_story('horror', premise, 459)

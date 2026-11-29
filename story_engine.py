@@ -159,6 +159,11 @@ LENGTH_TOLERANCE = 0.18   # long-form drafts more than this far from the target 
 SHORT_FORM_SECONDS = (62, 176)  # short-form drafts are accepted when the estimated spoken time is in this range
 SHORT_FORM_TARGET_SHARE = (0.6, 1.25)  # ...and the body is within this share of the target word count
 LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.35"))  # local models undershoot: ask for more
+# Claude overshoots short targets by roughly 15-25% (537-566 words for a 459-word request), so it is asked for less.
+CLAUDE_WORD_FACTOR = float(os.environ.get("STORY_CLAUDE_LENGTH_FACTOR", "0.88"))
+# The video stage speeds narration up to fit under the Shorts limit; a slight speed-up is inaudible, so accept it.
+SHORT_FORM_SPEEDUP = float(os.environ.get("STORY_SHORT_SPEEDUP", "1.10"))
+LENGTH_REPAIR_SLACK = 0.30  # drafts this close to the accepted range are edited to length instead of rewritten
 LONG_FORM_WORDS = 300     # above this, plan beats first
 DEFAULT_MINUTES = float(os.environ.get("STORY_MINUTES", "2.7"))  # story body; with the headline read first this
                           # lands just under the 3 min Shorts/Reels limit (the video stage speeds up anything over)
@@ -220,10 +225,10 @@ def genre_text(genre: str) -> str:
 HEADLINES = {
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
-DEFAULT_HEADLINE = ("a viral-post style headline, 15-35 words, Title Case, first person, that sets up the "
-                    "situation and teases the payoff without giving it away (e.g. 'When I Was Seventeen, My "
-                    "Family Moved Two States Away Without Telling Me. Twelve Years Later, They Reached Out "
-                    "Trying To Reconnect.')")
+# Kept short: the headline is read aloud first and eats into the three-minute budget.
+DEFAULT_HEADLINE = ("a viral-post style headline, 12-22 words, Title Case, first person, that sets up the "
+                    "situation and teases the payoff without giving it away (e.g. 'My Family Moved Away "
+                    "Without Telling Me. Twelve Years Later, They Want To Reconnect.')")
 
 SAFETY_RULES = (
     "All characters and events are fictional. No identifiable real people, real tragedies or real brands as villains. "
@@ -297,7 +302,10 @@ PART_SCHEMA = {
 }
 CONTINUITY_SCHEMA = {
     "type": "object",
-    "properties": {"ok": {"type": "boolean"}, "issues": {"type": "array", "items": {"type": "string"}}},
+    "properties": {"ok": {"type": "boolean"}, "issues": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"problem": {"type": "string"}, "quote_a": {"type": "string"}, "quote_b": {"type": "string"}},
+        "required": ["problem", "quote_a", "quote_b"], "additionalProperties": False}}},
     "required": ["ok", "issues"], "additionalProperties": False,
 }
 COMPARE_SCHEMA = {
@@ -848,7 +856,8 @@ def beat_ranges(beats: str, parts: int):
 
 def prompt_words(words):
     """Body words to ask the model for. Local models undershoot, so they are asked for more than the target."""
-    return round(words * LOCAL_WORD_OVERSHOOT) if BACKEND == "local" else words
+    factor = LOCAL_WORD_OVERSHOOT if backend_for_stage("write") == "local" else CLAUDE_WORD_FACTOR
+    return round(words * factor)
 
 
 def spoken_seconds(title, body):
@@ -862,7 +871,8 @@ def length_bounds(words, title=""):
         lo, hi = SHORT_FORM_SECONDS
         # Platform limits are hard bounds; the target still matters so a 1.5 min request is not a 3 min video.
         return (max(math.ceil((lo - VIDEO_TAIL_SECONDS) * WPM / 60) - t, math.ceil(words * SHORT_FORM_TARGET_SHARE[0])),
-                min(math.floor((hi - VIDEO_TAIL_SECONDS) * WPM / 60) - t, math.floor(words * SHORT_FORM_TARGET_SHARE[1])))
+                min(math.floor((hi * SHORT_FORM_SPEEDUP - VIDEO_TAIL_SECONDS) * WPM / 60) - t,
+                    math.floor(words * SHORT_FORM_TARGET_SHARE[1])))
     return math.ceil(words * (1 - LENGTH_TOLERANCE)), math.floor(words * (1 + LENGTH_TOLERANCE))
 
 
@@ -990,8 +1000,13 @@ def check_continuity(story: dict) -> list[str]:
   or mystery left unexplained; a reveal with no outcome for the central conflict
 - the headline promising something the story does not deliver
 - a scene or passage told twice
-Ignore style and taste. List only real problems, each as one specific sentence that says how to fix it.
-Return JSON: {{"ok": true if there are no real problems, "issues": ["..."]}}
+Ignore style and taste, and anything that is merely unusual, unexplained background or open to interpretation.
+Most stories have no continuity errors: returning ok true with no issues is the normal answer.
+For each real problem, copy the exact words from the story that show it: quote_a and quote_b are the two
+passages that contradict each other (for a set-up never paid off, quote_a is the set-up and quote_b is "").
+Problems you cannot support with exact quotes are not real problems.
+Return JSON: {{"ok": true if there are no real problems, "issues": [{{"problem": "one sentence saying what is
+wrong and how to fix it", "quote_a": "exact words from the story", "quote_b": "exact words or empty"}}]}}
 {bait_note(story)}
 HEADLINE: {story['title']}
 
@@ -1005,7 +1020,33 @@ STORY:
     d = ask_json(system, user, CONTINUITY_SCHEMA, EFFORT["continuity"], validate=valid, model=MODELS["continuity"], stage="continuity")
     if to_bool(d.get("ok")):
         return []
-    return [str(x).strip() for x in (d.get("issues") or []) if str(x).strip()][:8]
+    issues, dropped = verified_issues(d.get("issues") or [], f"{story['title']}\n{story['body']}")
+    if dropped:
+        print(f"[note] Ignored {dropped} continuity issue(s) whose quotes are not in the story")
+    return issues[:8]
+
+
+def _plain(text):
+    """Lower-case words only, so quotes match despite punctuation, curly quotes or line breaks."""
+    return " ".join(re.findall(r"[a-z0-9']+", str(text).lower().replace("\u2019", "'")))
+
+
+def verified_issues(raw, text):
+    """Keep issues whose quotes really occur in the story: small checkers invent contradictions.
+    Returns (issue sentences, number dropped). Plain-string issues carry no evidence and are dropped."""
+    story, kept, dropped = _plain(text), [], 0
+    for item in raw:
+        if not isinstance(item, dict) or not str(item.get("problem") or "").strip():
+            dropped += 1
+            continue
+        quotes = [_plain(item.get(k) or "") for k in ("quote_a", "quote_b")]
+        if (len(quotes[0].split()) < 3 or quotes[0] not in story
+                or (quotes[1] and (quotes[1] not in story or quotes[1] == quotes[0]))):
+            dropped += 1
+            continue
+        evidence = " vs ".join(f'"{" ".join(str(item[k]).split())}"' for k in ("quote_a", "quote_b") if quotes[k == "quote_b"])
+        kept.append(f"{' '.join(str(item['problem']).split())} ({evidence})")
+    return kept, dropped
 
 
 def write_story(genre: str, premise: dict, words: int, notes: str = "", previous: str = "", beats: str = "", samples: list[str] = ()) -> dict:
@@ -1049,7 +1090,9 @@ Twist/ending: {premise['twist']}
 Suggested opening line: {premise.get('hook', '')}
 {examples}{plan}{revise}
 Rules:
-- LENGTH: {prompt_words(words)} BODY words, excluding the title (acceptable range {max(length_bounds(words)[0], int(words*(1-LENGTH_TOLERANCE)))}-{min(length_bounds(words)[1], int(words*(1+LENGTH_TOLERANCE)))}). It is read aloud, about {minutes:.1f} minutes. Do not stop early.
+- LENGTH: about {prompt_words(words)} BODY words, excluding the title. It is read aloud, about {minutes:.1f} minutes.
+  Hard limits: at least {length_bounds(words)[0]} and never more than {min(length_bounds(words)[1], prompt_words(words) + round(words * 0.1))} body words;
+  drafts outside this are rejected. Count before you answer.
 {local_length_plan(words)}- {pacing}
 - Complete, connected sentences with varied lengths and a natural spoken rhythm; coherent paragraphs
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers
@@ -1075,9 +1118,11 @@ def worth_repairing(scores):
             and sum(v < PASS_MEAN for v in values) <= 2)
 
 
-def repair_story(genre, story, words, feedback):
-    """Request exact text substitutions instead of regenerating the full draft."""
-    schema = {"type": "object", "properties": {"edits": {"type": "array", "minItems": 1, "maxItems": 6,
+def repair_story(genre, story, words, feedback, allow_none=False):
+    """Request exact text substitutions instead of regenerating the full draft.
+    allow_none: the editor may return no edits when the reported issues are not real problems."""
+    least = 0 if allow_none else 1
+    schema = {"type": "object", "properties": {"edits": {"type": "array", "minItems": least, "maxItems": 6,
               "items": {"type": "object", "properties": {
                   "field": {"type": "string", "enum": ["title", "body"]},
                   "old": {"type": "string"}, "new": {"type": "string"}},
@@ -1085,7 +1130,7 @@ def repair_story(genre, story, words, feedback):
               "required": ["edits"], "additionalProperties": False}
     def apply(data):
         edits = data.get("edits") if isinstance(data, dict) else None
-        if not isinstance(edits, list) or not 1 <= len(edits) <= 6:
+        if not isinstance(edits, list) or not least <= len(edits) <= 6:
             raise ValueError("Expected one to six edits")
         result = dict(story)
         for edit in edits:
@@ -1103,8 +1148,11 @@ def repair_story(genre, story, words, feedback):
     user = (f"Make minimal edits to this {genre} story. Target body length: {words} words. "
             "Preserve the plot, voice, and all strong passages. Fix only the editor's issues. "
             "Return one to six exact text substitutions as edits with field (title or body), old, new. "
-            "Each old passage must occur exactly once. Do not return the full story.\n"
-            f"Editor feedback: {feedback}\nTITLE: {story['title']}\nBODY: {story['body']}")
+            "Each old passage must occur exactly once. Do not return the full story. To shorten, cut or "
+            "tighten whole sentences; to lengthen, extend existing scenes.\n"
+            + ("The feedback comes from an automatic checker that is often wrong. Fix only issues that are "
+               "real problems for a listener; if none are, return an empty edits list.\n" if allow_none else "")
+            + f"Editor feedback: {feedback}\nTITLE: {story['title']}\nBODY: {story['body']}")
     data = ask_json("You are a careful copy editor. Reply with JSON only.", user, schema,
                     EFFORT["write"], max_tokens=2048, model=MODELS["write"], stage="write", validate=apply)
     return apply(data)
@@ -1390,6 +1438,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         story, notes = None, ""
         rejection_history = []
         repair_pending, repair_used = False, False
+        repair_kind = ""          # what the pending repair fixes: "length", "continuity" or "score"
+        skip_continuity = False   # the writer already reviewed this draft's continuity report
         max_drafts = (MAX_REWRITES_LONG if words > PART_WORDS * 1.5 else MAX_REWRITES) + 1
 
         def explain_rejection(reason, detail):
@@ -1407,10 +1457,11 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if STOP.is_set():
                 return False
             if repair_pending:
-                repair_pending, repair_used = False, True
+                repair_pending, repair_used, skip_continuity = False, True, False
                 print(f"[repair] Applying small edits | draft {draft}/{max_drafts}")
                 try:
-                    story = repair_story(genre, story, words, notes)
+                    story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity")
+                    skip_continuity = repair_kind == "continuity"
                 except (LLMError, ValueError) as exc:
                     print(f"[repair] Could not apply edits: {exc}; falling back to rewrite")
                     if STOP.is_set():
@@ -1418,6 +1469,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     story = write_story(genre, p, words, notes, story["body"], beats,
                                         pick_samples(samples, SAMPLES_PER_PROMPT))
             else:
+                skip_continuity = False
                 print(f"[stage] Writing draft {draft}/{max_drafts} | {p['premise'][:100]}")
                 story = write_story(genre, p, words, notes, story["body"] if story else "", beats,
                                     pick_samples(samples, SAMPLES_PER_PROMPT))
@@ -1430,8 +1482,13 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     spoken = f"about {spoken_seconds(story['title'], story['body']):.0f} seconds spoken; platform limit {SHORT_FORM_SECONDS[0]}-{SHORT_FORM_SECONDS[1]} seconds"
                 else:
                     spoken = f"target {words}"
+                change = f"cut about {wc - hi + 15} words" if wc > hi else f"add about {lo - wc + 15} words"
                 notes = (f"Draft is {wc} words ({spoken}), i.e. body of {lo}-{hi} words: "
-                         f"{direction}. Keep everything that works.")
+                         f"{direction}: {change}. Keep everything that works.")
+                # Close misses are edited to length; rewriting from scratch rarely lands nearer.
+                repair_pending = (not repair_used and draft < max_drafts
+                                  and lo * (1 - LENGTH_REPAIR_SLACK) <= wc <= hi * (1 + LENGTH_REPAIR_SLACK))
+                repair_kind = "length"
                 reject("wrong_length", p, p_vec, story, feedback=notes)
                 explain_rejection("wrong_length", notes)
                 continue
@@ -1445,11 +1502,12 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 explain_rejection(dup[0], notes)
                 continue
 
-            if CONTINUITY_CHECK:
+            if CONTINUITY_CHECK and not skip_continuity:
                 print(f"[stage] Checking continuity | {story['title']}")
                 issues = check_continuity(story)
                 if issues:
                     notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
+                    repair_pending, repair_kind = not repair_used and draft < max_drafts, "continuity"
                     reject("continuity", p, p_vec, story, {"continuity_issues": issues}, s_vec, feedback=notes)
                     explain_rejection("continuity", notes)
                     continue
@@ -1460,6 +1518,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 detail = score_failure_reason(scores)
                 notes = detail
                 repair_pending = not repair_used and draft < max_drafts and worth_repairing(scores)
+                repair_kind = "score"
                 reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
                 explain_rejection("scored_too_low", detail)
                 continue
