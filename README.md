@@ -81,8 +81,9 @@ at startup rather than silently ignoring your settings.
 Select **Hybrid** in Settings (or set `STORY_BACKEND=hybrid`). Ollama handles
 premises, outlines, continuity checks, scoring and sample comparisons. Claude
 Code handles story writing, rewrites and targeted repairs through `claude -p`.
-The local model and context come from `local` settings; Claude Code uses its
-configured default model. Per-stage Claude model fields apply to API mode only.
+The local model and context come from `local` settings. Claude Code writes with
+the `models.write` setting (passed as `claude -p --model`), not Claude Code's own
+default model, so an Opus default in your Claude Code settings is not used here.
 
 Hybrid requires both a downloaded Ollama model and Claude Code installed and
 logged in. Readiness checks both. It runs one story at a time to limit memory

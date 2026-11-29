@@ -407,7 +407,10 @@ def ask_cli(system: str, user: str, stage="unknown") -> str:
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="storyengine_") as cwd:
         try:
-            r = subprocess.run(["claude", "-p", "--output-format", "json"], input=prompt, capture_output=True, text=True,
+            # Without --model, `claude -p` uses Claude Code's own default (often Opus), ignoring config.json.
+            model = MODELS.get(stage) or MODEL
+            r = subprocess.run(["claude", "-p", "--output-format", "json", "--model", model], input=prompt,
+                               capture_output=True, text=True,
                                timeout=CLI_TIMEOUT, env=env, cwd=cwd)
         except subprocess.TimeoutExpired:
             record_usage(stage, "cli-default", "cli", None, started, "timeout")
