@@ -487,16 +487,10 @@ def make_card(title: str, W: int, name: str, out: Path):
         dd.text((av / 2, av / 2), (name[:1] or "S").upper(), font=f_init, fill="white", anchor="mm")
         img.paste(disc, (ax, ay), mask)
 
-    # name + verified tick
+    # name
     nx = ax + av + int(22 * u)
     f_name = font(bold, int(38 * u))
     d.text((nx, ay + int(6 * u)), name, font=f_name, fill=(17, 17, 17), anchor="lt")
-    bx = nx + d.textlength(name, font=f_name) + int(10 * u)
-    br = int(17 * u)
-    by = ay + int(6 * u) + int(38 * u) * 0.55
-    d.ellipse((bx, by - br, bx + 2 * br, by + br), fill=(29, 155, 240))
-    d.line([(bx + br * 0.55, by + br * 0.02), (bx + br * 0.88, by + br * 0.38), (bx + br * 1.5, by - br * 0.38)],
-           fill="white", width=max(2, int(4.5 * u)), joint="curve")
 
     # award row (colour emoji font only renders at size 109, so draw large and shrink)
     emoji_font = find_font("Noto Color Emoji")
@@ -518,7 +512,7 @@ def make_card(title: str, W: int, name: str, out: Path):
     for i, line in enumerate(lines):
         d.text((x0 + pad, ty + i * line_h), line, font=f_title, fill=(10, 10, 10))
 
-    # footer: heart 99+, comment 99+, share
+    # footer: heart, comment, share (no counts: they would be invented)
     grey, lw = (110, 114, 125), max(2, int(3 * u))
     fy = y0 + ch - foot_h // 2 - int(6 * u)
     f_foot = font(bold, int(28 * u))
@@ -527,11 +521,9 @@ def make_card(title: str, W: int, name: str, out: Path):
               fy - r * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)) / 16)
              for t in [i * 2 * math.pi / 60 for i in range(61)]]
     d.line(heart, fill=grey, width=lw, joint="curve")
-    d.text((hx + int(32 * u), fy), "99+", font=f_foot, fill=grey, anchor="lm")
-    cx = hx + int(130 * u)
+    cx = hx + int(90 * u)
     d.ellipse((cx - r, fy - r, cx + r, fy + r), outline=grey, width=lw)
     d.line([(cx - r * 0.6, fy + r * 0.75), (cx - r * 1.05, fy + r * 1.15), (cx - r * 0.95, fy + r * 0.45)], fill=grey, width=lw)
-    d.text((cx + int(30 * u), fy), "99+", font=f_foot, fill=grey, anchor="lm")
     sx = x0 + cw - pad - d.textlength("Share", font=f_foot)
     d.text((sx, fy), "Share", font=f_foot, fill=grey, anchor="lm")
     ix = sx - int(26 * u)
@@ -731,9 +723,14 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         con.close()
         raise LookupError(f"No approved story with id {sid}")  # not SystemExit: the rest of the batch carries on
     _, genre, title, body, scores = row
-    imported = '"imported"' in (scores or "")
+    try:
+        meta_scores = json.loads(scores or "")
+    except (TypeError, ValueError):
+        meta_scores = None
+    imported = isinstance(meta_scores, dict) and meta_scores.get("source") == "imported"
     W, H = FORMATS[args.format]
     out = VIDEO_DIR / f"{sid:05d}.mp4"
+    part = VIDEO_DIR / f"{sid:05d}.part.mp4"  # render target; renamed onto `out` only after ffmpeg succeeds
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="vid_"))
     t0 = time.time()
@@ -744,10 +741,12 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         audio, words = synth(text, work / "narration", args.tts, args.voice, args.rate)
         dur = duration(audio)
         limit = args.max_seconds if args.format == "vertical" else 0
+        long_vertical = False
         if limit and dur + TAIL_SECONDS > limit * (1 + MAX_SPEEDUP_PCT / 100):
             print(f"  long-form ({dur / 60:.1f} min): posts as a regular video, not a Short/Reel. TikTok takes long "
                   f"uploads; on YouTube it goes on the main feed.")
             limit = 0
+            long_vertical = args.format == "vertical"
         if limit and dur + TAIL_SECONDS > limit:
             if args.tts in ("edge", "kokoro"):
                 base = int(re.sub(r"[^\d-]", "", args.rate) or 0)
@@ -787,6 +786,9 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         (work / "subs.ass").write_text(make_ass(words, W, H, args.format == "vertical", args.font, title, text_card),
                                        encoding="utf-8")
         total = dur + TAIL_SECONDS
+        if long_vertical and total > SHORTS_MAX:
+            print(f"  [warn] {total:.0f}s vertical video is over {SHORTS_MAX:.0f}s: it will NOT count as a YouTube "
+                  f"Short or an Instagram Reel (shorts_eligible=false).")
         if args.format == "vertical" and limit:
             if total > SHORTS_MAX:
                 print(f"  [warn] {total:.0f}s is over 3 minutes: YouTube will not treat it as a Short and Reels "
@@ -813,8 +815,13 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         why = (" (" + ", ".join(f"{k} {v}" for k, v in sorted(cut_stats.items())) + ")") if cut_stats else ""
         print(f"  voice {dur:.0f}s, {args.cuts} cuts: {len(segs)} clip(s) from {len({s[0] for s in segs})} file(s){why}"
               + (f", music: {music.name}" if music else ""))
-        render(segs, audio, music, "subs.ass", W, H, args.crop_x, enc_args, out.resolve(), total, work,
-               args.music_volume, music_start, card, card_end)
+        try:
+            render(segs, audio, music, "subs.ass", W, H, args.crop_x, enc_args, part.resolve(), total, work,
+                   args.music_volume, music_start, card, card_end)
+            os.replace(part, out)
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -834,7 +841,10 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         "tiktok_rewards_eligible": total >= TIKTOK_REWARDS_MIN,
         "tags": tags,
     }
-    out.with_suffix(".json").write_text(json.dumps(meta, indent=2))
+    meta_path = out.with_suffix(".json")
+    meta_tmp = meta_path.with_name(meta_path.name + ".tmp")
+    meta_tmp.write_text(json.dumps(meta, indent=2))
+    os.replace(meta_tmp, meta_path)
     con.execute("INSERT OR REPLACE INTO videos (story_id, path, fmt, created) VALUES (?,?,?,?)",
                 (sid, str(out), args.format, time.time()))
     con.commit()
