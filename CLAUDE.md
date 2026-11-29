@@ -75,6 +75,11 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   fiction, disclose AI and synthetic voices (already in the metadata), never ask
   viewers for likes or follows (engagement-bait), and use only footage and music the
   user has rights to. Prefer Kokoro (Apache-2.0) over Edge TTS (unofficial endpoint).
+- Horror is psychological/body horror, defined in `horror_seeds.py`: its own craft rules
+  (dread, no explained entity, lingering ending), random per-premise seeds chosen in code
+  (a local 8B model copies its own recent premises otherwise), a horror rubric and judge
+  note, and a continuity check that does not demand the mystery be explained. Other
+  genres still use `STORY_CRAFT`. Body horror must stay non-graphic.
 - Content safety rules live in `SAFETY_RULES` and the rubric's `policy_ok`. Don't
   weaken them.
 

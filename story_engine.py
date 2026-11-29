@@ -70,6 +70,7 @@ import numpy as np
 
 import local_story
 import app_config
+import horror_seeds
 
 app_config.install_defaults()
 
@@ -171,11 +172,7 @@ SHORT_FORM_MAX_WORDS = 3 * WPM  # up to here the story is written as vertical sh
 MAX_FAILURE_STREAK = 5    # stop the run after this many consecutive API/network failures
 
 GENRES = {
-    "horror": (
-        "first-person creepy story in the style of online horror forums. A normal narrator, "
-        "an ordinary setting that becomes a personal threat, a terrifying confrontation, and a "
-        "disturbing reveal. Make the danger consequential without gore."
-    ),
+    "horror": horror_seeds.GENRE_TEXT,
     "aita": (
         "first-person 'Am I in the wrong?' style interpersonal dilemma with specific, vivid "
         "details, an outrageous demand or serious betrayal, a spoken confrontation, lasting "
@@ -223,6 +220,7 @@ def genre_text(genre: str) -> str:
 
 # What the headline (shown on the opening card and read aloud first) should look like, per genre.
 HEADLINES = {
+    "horror": horror_seeds.HEADLINE,
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
 # Kept short: the headline is read aloud first and eats into the three-minute budget.
@@ -272,6 +270,11 @@ STORY_CRAFT = """- Build around a consequential conflict: make clear what the na
 - Style examples are references only: these dialogue, intensity and flow instructions take priority
   over quieter or narration-heavy examples.
 """
+
+def craft_for(genre):
+    """Horror needs dread and an unresolved ending, the opposite of the conflict-and-closure default."""
+    return horror_seeds.CRAFT if genre == "horror" else STORY_CRAFT
+
 
 SCORE_KEYS = ["hook", "twist", "pacing", "voice", "tts"]
 
@@ -704,6 +707,13 @@ def max_sim(vec, others) -> float:
 # ----------------------------------------------------------------- stages
 def propose_premises(genre: str, n: int, avoid: list[str]):
     """Returns (valid premises, number of malformed entries that were skipped)."""
+    if genre == "horror":
+        avoid = [a.split(" (twist:")[0][:110] for a in avoid[:12]]  # a long list of one template anchors the model
+        premise_focus = (f"Each premise must be built from its own constraints below (use all of them):\n"
+                         f"{horror_seeds.seed_lines(n)}\n\nDo NOT write any of these, the library is full of them:\n"
+                         f"{horror_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.")
+    else:
+        premise_focus = "Propose premises with room for a confrontation and escalating consequences."
     avoid_txt = "\n".join(f"- {a}" for a in avoid) or "(none yet)"
     system = "You are a creative writer's idea generator. Reply with JSON only."
     user = f"""Propose {n} distinct story premises for this format:
@@ -711,8 +721,8 @@ def propose_premises(genre: str, n: int, avoid: list[str]):
 
 {SAFETY_RULES}
 
-{STORY_CRAFT}
-Propose premises with room for a confrontation and escalating consequences.
+{craft_for(genre)}
+{premise_focus}
 
 Already used (do NOT repeat or closely echo any of these settings, threats or twists):
 {avoid_txt}
@@ -757,6 +767,8 @@ def pick_samples(samples: list[str], k: int) -> list[str]:
 def plan_beats(genre: str, premise: dict, words: int) -> str:
     """For long stories: a beat-by-beat plan so the story escalates instead of rushing."""
     n_beats = max(6, words // 110)
+    beats_ending = (horror_seeds.BEATS_ENDING if genre == "horror" else
+                    "Use the closing beats for the reveal, its explanation and a brief aftermath with emotional closure.")
     system = "You are a story structure planner. Reply with plain text only."
     user = f"""Plan a {words}-word story as {n_beats} beats.
 Format: {genre_text(genre)}
@@ -769,9 +781,9 @@ on. Each beat adds a new fact, complication or escalation;
 none may repeat the previous beat. Plant a detail early that the ending pays off. Place a
 small reversal or false relief about two-thirds through. Include 2-3 moments of specific
 sensory detail. Plan the key spoken exchanges and clear transitions between scenes.
-Use the closing beats for the reveal, its explanation and a brief aftermath with emotional closure.
+{beats_ending}
 
-{STORY_CRAFT}
+{craft_for(genre)}
 {SAFETY_RULES}"""
     if words > SHORT_FORM_MAX_WORDS:
         user += ("\nThis is a long story listened to in one sitting: give it a second escalation or reversal near the "
@@ -975,7 +987,7 @@ Rules:
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers and
   abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, part numbers or stage directions.
 - Dramatise with scenes, dialogue and concrete detail; never summarise.
-{STORY_CRAFT}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes")}- {SAFETY_RULES}
+{craft_for(genre)}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes")}- {SAFETY_RULES}
 """ + (f"""- The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "part one of the story"{bait_json}}}""" if first else
@@ -992,15 +1004,19 @@ Return JSON: {{"body": "this part of the story only"{bait_json}}}""")
     return {"title": title, "body": "\n\n".join(body_parts), "comment_bait": list(dict.fromkeys(bait))[:6]}
 
 
-def check_continuity(story: dict) -> list[str]:
+def check_continuity(story: dict, genre: str = "") -> list[str]:
     """A separate editor pass: returns the continuity problems a listener would notice (empty list = fine)."""
     system = "You are a meticulous continuity editor for narrated fiction. Reply with JSON only."
+    unpaid = ("- a twist that contradicts earlier facts. Horror may leave its central mystery unexplained: that is deliberate.\n"
+              "  A narrator who doubts their own memory is deliberate too: only flag facts that contradict each other without a reason."
+              if genre == "horror" else
+              "- set-ups that are never paid off, a twist that contradicts earlier facts, or a central motive\n"
+              "  or mystery left unexplained; a reveal with no outcome for the central conflict")
     user = f"""Check this story for continuity errors that a listener would notice:
 - names, ages, relationships, numbers, dates or places that change partway through
 - timeline problems: events out of order, impossible durations, the narrator in two places at once
 - characters knowing things they could not know; objects appearing or vanishing
-- set-ups that are never paid off, a twist that contradicts earlier facts, or a central motive
-  or mystery left unexplained; a reveal with no outcome for the central conflict
+{unpaid}
 - the headline promising something the story does not deliver
 - a scene or passage told twice
 Ignore style and taste, and anything that is merely unusual, unexplained background or open to interpretation.
@@ -1075,13 +1091,15 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
     plan = f"\nFollow this beat plan, giving each beat real room:\n{beats}\n" if beats else ""
     pacing = (
         "Open with a strong hook in the first sentence, then build steadily. Never summarise; "
-        "dramatise with scenes, dialogue and concrete detail. Resolve the twist and leave room for a brief aftermath before the final line."
+        "dramatise with scenes, dialogue and concrete detail. " + ("Land the final unsettling image in the last paragraph; do not explain or resolve it." if genre == "horror" else "Resolve the twist and leave room for a brief aftermath before the final line.")
         if words > SHORT_FORM_MAX_WORDS
         else "This is a vertical short-form video and viewers swipe away within seconds. The headline is "
              "shown on screen and read aloud first, so the body must NOT repeat it: the first sentence jumps "
              "straight into the action (fifteen words or fewer). No scene-setting preamble. Every paragraph "
-             "adds a new development or raises the stakes. Resolve the twist and show a brief, concrete aftermath before the final line, "
-             "without a moral lecture or repetitive recap."
+             "adds a new development or raises the stakes. "
+             + (horror_seeds.ENDING_RULE if genre == "horror" else
+                "Resolve the twist and show a brief, concrete aftermath before the final line, "
+                "without a moral lecture or repetitive recap.")
             + (" Never summarise; dramatise with scenes, dialogue and concrete detail." if words > LONG_FORM_WORDS else "")
     )
     headline = HEADLINES.get(genre, DEFAULT_HEADLINE)
@@ -1102,7 +1120,7 @@ Rules:
   and abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, or stage directions.
 - Concrete, specific details over generic ones. No cliche phrases like 'little did I know'
   or 'I should have listened'.
-{STORY_CRAFT}{engagement_rules(words)}{bait_rules(words, genre)}- {SAFETY_RULES}
+{craft_for(genre)}{engagement_rules(words)}{bait_rules(words, genre)}- {SAFETY_RULES}
 - The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "the story text, not repeating the headline"{bait_json}}}"""
@@ -1211,9 +1229,9 @@ def normalise_scores(raw: dict) -> dict:
     return out
 
 
-def score_story(story: dict, words: int) -> dict:
+def score_story(story: dict, words: int, genre: str = "") -> dict:
     system = "You are a tough, honest story editor. Reply with JSON only."
-    user = RUBRIC.format(words=words) + bait_note(story) + f"\n\nTITLE: {story['title']}\n\nSTORY:\n{story['body']}"
+    user = RUBRIC.format(words=words) + (horror_seeds.RUBRIC_NOTE if genre == "horror" else "") + bait_note(story) + f"\n\nTITLE: {story['title']}\n\nSTORY:\n{story['body']}"
 
     def valid(d):
         if not isinstance(d, dict) or any(to_score(d.get(k)) is None for k in SCORE_KEYS):
@@ -1258,12 +1276,15 @@ def judge_vs_sample(genre: str, story: dict, sample: str):
     cand_first = random.random() < 0.5
     a, b = (story["body"], sample) if cand_first else (sample, story["body"])
     system = "You are a tough, honest editor choosing stories for a narrated story channel. Reply with JSON only."
+    criteria = (horror_seeds.JUDGE_NOTE if genre == "horror" else
+                "Prefer consequential conflict and sharp dialogue over tame, summarised disputes.\n"
+                "Speaker turns, scene transitions and cause and effect must be clear to someone listening.\n"
+                "Prefer a resolved ending with an explained motive and a brief aftermath to an unexplained\n"
+                "cliffhanger. Do not reward incoherent shock or implausible twists. Ignore differences in length.")
     user = f"""Two stories in this format follow: {genre_text(genre)}
 Decide which is the stronger piece to be read aloud: hook, twist, voice, specificity, pacing and how
-memorable it is. Prefer consequential conflict and sharp dialogue over tame, summarised disputes.
-Speaker turns, scene transitions and cause and effect must be clear to someone listening.
-Prefer a resolved ending with an explained motive and a brief aftermath to an unexplained
-cliffhanger. Do not reward incoherent shock or implausible twists. Ignore differences in length. If both are weak, still pick the better one.
+memorable it is. {criteria}
+If both are weak, still pick the better one.
 
 <story_a>
 {a}
@@ -1507,7 +1528,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
 
             if CONTINUITY_CHECK and not skip_continuity:
                 print(f"[stage] Checking continuity | {story['title']}")
-                issues = check_continuity(story)
+                issues = check_continuity(story, genre)
                 if issues:
                     notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
                     repair_pending, repair_kind = not repair_used and draft < max_drafts, "continuity"
@@ -1516,7 +1537,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     continue
 
             print(f"[stage] Scoring draft {draft}/{max_drafts} | {story['title']}")
-            scores = score_story(story, words)
+            scores = score_story(story, words, genre)
             if not passes(scores):
                 detail = score_failure_reason(scores)
                 notes = detail
