@@ -56,7 +56,7 @@ def install_defaults():
         "continuity": "STORY_CONTINUITY", "engagement": "STORY_ENGAGEMENT",
         "comment_bait": "STORY_COMMENT_BAIT", "minutes": "STORY_MINUTES",
         "ask_style": "STORY_ASK_STYLE", "model": "STORY_MODEL",
-        "pass_mean": "STORY_PASS_MEAN", "premise_sim": "STORY_PREMISE_SIM",
+        "pass_mean": "STORY_PASS_MEAN", "premise_sim": "STORY_PREMISE_SIM", "wild_bait": "STORY_WILD_BAIT",
     }
     groups = {
         "local": {"url": "STORY_LOCAL_URL", "model": "STORY_LOCAL_MODEL", "context": "STORY_LOCAL_CONTEXT"},

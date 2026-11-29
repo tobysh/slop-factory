@@ -86,6 +86,10 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   waking-up reset, epilogue or passive realisation.
 - A closing viewer question is spoken as its own block after a longer pause
   (`local_narration.speech_plan`, `VIDEO_QUESTION_PAUSE`, default 1.1 s).
+- Comment bait: every story can plant small petty details (`bait_rules`), and with probability
+  `STORY_WILD_BAIT` (default 0.35, also `wild_bait` in config.json) one "wild detail" that viewers will
+  argue is made up (`WILD_BAIT`, per genre). Rolled once per story in `process()` and kept across
+  rewrites. It must be deadpan, harmless, never claim the story is true, and never ask viewers to comment.
 - Content safety rules live in `SAFETY_RULES` and the rubric's `policy_ok`. Don't
   weaken them.
 

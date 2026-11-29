@@ -828,7 +828,34 @@ GENRE_BAIT = {
 }
 
 
-def bait_rules(words: int, genre: str = "", part: str = "") -> str:
+# Chance that a story gets one "wild" detail: outrageous, deadpan, and just believable enough that viewers argue
+# about whether it could really happen. Occasional on purpose, so it stays a surprise.
+WILD_BAIT_CHANCE = float(os.environ.get("STORY_WILD_BAIT", "0.35"))
+WILD_BAIT = {
+    "horror": ("one bizarre, oddly specific detail that is never explained and sounds unhinged, which the narrator "
+               "insists on flatly (an exact number, an object in the wrong place, something said word for word). "
+               "Viewers should argue about whether the narrator is reliable or whether it could really happen"),
+    "aita": ("one demand or justification so outrageous that viewers argue about whether it is made up, said by the "
+             "other person with complete sincerity and an absurdly specific reason"),
+    "revenge": ("a payback with one absurdly specific, slightly excessive detail (an exact number, an oddly "
+                "perfect coincidence) that makes viewers argue about whether it could really have happened"),
+    "mystery": ("one clue that sounds ridiculous when stated plainly, but is consistent with everything else, so "
+                "viewers argue about whether it is a plot hole"),
+    "askreddit": ("one reply with an unbelievable-but-sincere claim, stated deadpan, that viewers will argue is "
+                  "made up"),
+}
+WILD_BAIT_DEFAULT = ("one detail so outrageous and specific that viewers argue about whether it could really "
+                     "happen, stated deadpan")
+
+
+def wild_rule(genre: str) -> str:
+    return (f"- Wild detail (include exactly one): {WILD_BAIT.get(genre, WILD_BAIT_DEFAULT)}. The narrator states it "
+            "matter-of-factly and never winks, never says 'you will not believe this' and never claims the story is "
+            "true. It must be harmless, never about politics, religion, race, gender, sexuality, disability or real "
+            "people or brands, and it must fit the story rather than break it. Add it to the comment_bait list.\n")
+
+
+def bait_rules(words: int, genre: str = "", part: str = "", wild: bool = False) -> str:
     """Comment magnets: small planted things viewers feel compelled to point out or argue about."""
     if not COMMENT_BAIT:
         return ""
@@ -839,6 +866,7 @@ def bait_rules(words: int, genre: str = "", part: str = "") -> str:
                 "wild viewers will argue about whether the story is made up")
     main = (f"- Main comment magnet for this genre: {bait}. Keep it believable: real people really "
             "act like this.\n") if bait else ""
+    main += wild_rule(genre) if wild else ""
     return main + (f"- Comment magnets: plant {n} small things viewers will feel compelled to comment on, woven naturally "
             "into the story (never pointed out by the narrator). Pick from: a side character doing something petty "
             "and infuriating that everyone has experienced (eating labelled leftovers, replying 'k' to a long "
@@ -938,7 +966,7 @@ def expand_local_draft(story, words, context, schema):
 
 
 def write_long_story(genre: str, premise: dict, words: int, notes: str = "", beats: str = "",
-                     samples: list[str] = ()) -> dict:
+                     samples: list[str] = (), wild: bool = False) -> dict:
     """Write a long story part by part. Each part sees the whole plan and everything written so far."""
     parts = max(2, math.ceil(words / PART_WORDS))
     per = words // parts
@@ -988,7 +1016,7 @@ Rules:
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers and
   abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, part numbers or stage directions.
 - Dramatise with scenes, dialogue and concrete detail; never summarise.
-{craft_for(genre)}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes")}- {SAFETY_RULES}
+{craft_for(genre)}{engagement_rules(words, ending=last)}{bait_rules(words, genre, part="yes", wild=wild and i == parts // 2)}- {SAFETY_RULES}
 """ + (f"""- The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "part one of the story"{bait_json}}}""" if first else
@@ -1069,9 +1097,10 @@ def verified_issues(raw, text):
     return kept, dropped
 
 
-def write_story(genre: str, premise: dict, words: int, notes: str = "", previous: str = "", beats: str = "", samples: list[str] = ()) -> dict:
+def write_story(genre: str, premise: dict, words: int, notes: str = "", previous: str = "", beats: str = "",
+                samples: list[str] = (), wild: bool = False) -> dict:
     if words > PART_WORDS * 1.5:
-        return write_long_story(genre, premise, words, notes, beats, samples)
+        return write_long_story(genre, premise, words, notes, beats, samples, wild)
     system = (
         "You are a story writer whose scripts are read aloud by a text-to-speech "
         "voice over video. Reply with JSON only."
@@ -1121,7 +1150,7 @@ Rules:
   and abbreviations so TTS reads them correctly (except the required Story 1., Story 2. labels for multiple Ask stories). No emojis, markdown, headings, or stage directions.
 - Concrete, specific details over generic ones. No cliche phrases like 'little did I know'
   or 'I should have listened'.
-{craft_for(genre)}{engagement_rules(words)}{bait_rules(words, genre)}- {SAFETY_RULES}
+{craft_for(genre)}{engagement_rules(words)}{bait_rules(words, genre, wild=wild)}- {SAFETY_RULES}
 - The title is {headline}. It contains no numerals (spell them out) and no emojis.
 
 Return JSON: {{"title": "the headline", "body": "the story text, not repeating the headline"{bait_json}}}"""
@@ -1463,6 +1492,9 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         story, notes = None, ""
         rejection_history = []
         repair_pending, repair_used = False, False
+        wild = COMMENT_BAIT and random.random() < WILD_BAIT_CHANCE   # one decision per story, kept across rewrites
+        if wild:
+            print("[note] This story gets a wild comment-bait detail")
         repair_kind = ""          # what the pending repair fixes: "length", "continuity" or "score"
         skip_continuity = False   # the writer already reviewed this draft's continuity report
         max_drafts = (MAX_REWRITES_LONG if words > PART_WORDS * 1.5 else MAX_REWRITES) + 1
@@ -1492,12 +1524,12 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     if STOP.is_set():
                         return False
                     story = write_story(genre, p, words, notes, story["body"], beats,
-                                        pick_samples(samples, SAMPLES_PER_PROMPT))
+                                        pick_samples(samples, SAMPLES_PER_PROMPT), wild=wild)
             else:
                 skip_continuity = False
                 print(f"[stage] Writing draft {draft}/{max_drafts} | {p['premise'][:100]}")
                 story = write_story(genre, p, words, notes, story["body"] if story else "", beats,
-                                    pick_samples(samples, SAMPLES_PER_PROMPT))
+                                    pick_samples(samples, SAMPLES_PER_PROMPT), wild=wild)
 
             wc = len(story["body"].split())
             if not length_ok(words, story["title"], story["body"]):
