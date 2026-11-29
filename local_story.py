@@ -55,13 +55,15 @@ def installed_models(url):
 
 def chat(url, model, context, system, user, schema, max_tokens, stage, timeout):
     url, model, context = validate_options(url, model, context)
-    budget = {'score': 1024, 'compare': 1024, 'continuity': 2048, 'premises': 4096, 'beats': 4096, 'metadata': 1024}.get(stage, 8192)
+    budget = {'score': 1024, 'compare': 1024, 'continuity': 2048, 'premises': 4096, 'beats': 2048, 'metadata': 1024}.get(stage, 8192)
     payload = {
         'model': model,
         'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}],
         'stream': False, 'think': False, 'keep_alive': '10m',
         'options': {'num_ctx': context, 'num_predict': min(max_tokens, budget, context // 2),
-                    'temperature': 0.8 if stage in ('write', 'premises', 'beats') else 0.2},
+                    'temperature': 0.8 if stage in ('write', 'premises') else 0.5 if stage == 'beats' else 0.2,
+                    # small models sometimes ramble on a plan instead of stopping; discourage loops
+                    **({'repeat_penalty': 1.1} if stage == 'beats' else {})},
     }
     if schema:
         payload['format'] = schema

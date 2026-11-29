@@ -789,7 +789,15 @@ sensory detail. Plan the key spoken exchanges and clear transitions between scen
     if words > SHORT_FORM_MAX_WORDS:
         user += ("\nThis is a long story listened to in one sitting: give it a second escalation or reversal near the "
                  "middle, and a reveal or cliffhanger at least every eight beats so attention never sags.")
-    return ask(system, user, max_tokens=MAX_TOKENS, effort=EFFORT["beats"], model=MODELS["beats"], stage="beats")
+    for attempt in (1, 2):
+        try:
+            return ask(system, user, max_tokens=MAX_TOKENS, effort=EFFORT["beats"], model=MODELS["beats"], stage="beats")
+        except LLMTruncated as exc:
+            print(f"[warn] The story plan ran past its limit ({attempt}/2): {exc}")
+    # The writer works without a plan (long stories fall back to even sections), so one rambling reply
+    # does not cost the premise.
+    print("[note] Writing without a story plan")
+    return ""
 
 
 def engagement_rules(words: int, ending: bool = True) -> str:
@@ -1630,6 +1638,10 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         except LLMRefusal:
             bump("refused")
             print(f"[refused] the model declined: {p['premise'][:60]}...")
+            return False
+        except LLMTruncated as e:
+            bump("truncated")
+            print(f"[error] {p['premise'][:60]}... -> LLMTruncated: {str(e)[:200]}")
             return False
         except Exception as e:
             with lock:
