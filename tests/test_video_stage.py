@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import naming
 import story_engine as se
 import video_stage as vs
 
@@ -54,11 +55,21 @@ class MakeVideoTests(unittest.TestCase):
         meta.update(upload_title="Fake Title", hashtags=["#horrorstories", "#shorts"], title_source="model")
         return meta
 
+    def test_rerender_replaces_files_that_used_the_old_name(self):
+        sid = self.add_story("{}")
+        self.vdir.mkdir(parents=True, exist_ok=True)
+        (self.vdir / f"{sid:05d}.mp4").write_bytes(b"old")
+        (self.vdir / f"{sid:05d}.json").write_text("{}")
+        with patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"new")):
+            self.run_video(sid)
+        self.assertEqual(sorted(p.name for p in self.vdir.iterdir()),
+                         [f"{sid:05d}-horror-title.json", f"{sid:05d}-horror-title.mp4"])
+
     def test_metadata_is_stored_in_the_video_json(self):
         sid = self.add_story("{}")
         with patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
             self.run_video(sid)
-        meta = json.loads((self.vdir / f"{sid:05d}.json").read_text())
+        meta = json.loads(naming.find(self.vdir, sid, ".json").read_text())
         self.assertEqual((meta["upload_title"], meta["hashtags"]), ("Fake Title", ["#horrorstories", "#shorts"]))
 
     def test_metadata_failure_never_loses_the_video(self):
@@ -66,8 +77,8 @@ class MakeVideoTests(unittest.TestCase):
         with patch.object(vs.metadata, "enrich", side_effect=RuntimeError("model offline")), \
              patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
             self.run_video(sid)
-        self.assertTrue((self.vdir / f"{sid:05d}.mp4").is_file())
-        self.assertNotIn("upload_title", json.loads((self.vdir / f"{sid:05d}.json").read_text()))
+        self.assertTrue(naming.find(self.vdir, sid, ".mp4").is_file())
+        self.assertNotIn("upload_title", json.loads(naming.find(self.vdir, sid, ".json").read_text()))
 
     def add_story(self, scores):
         con = se.open_db(se.DB_PATH)
@@ -100,10 +111,10 @@ class MakeVideoTests(unittest.TestCase):
             seen["out"].write_bytes(b"video")
         with patch.object(vs, "render", side_effect=ok):
             out = self.run_video(sid)
-        self.assertEqual(out.name, f"{sid:05d}.mp4")
+        self.assertEqual(out.name, f"{sid:05d}-horror-title.mp4")
         self.assertNotEqual(seen["out"].name, out.name)
-        self.assertEqual(sorted(p.name for p in self.vdir.iterdir()), [f"{sid:05d}.json", f"{sid:05d}.mp4"])
-        meta = json.loads((self.vdir / f"{sid:05d}.json").read_text())
+        self.assertEqual(sorted(p.name for p in self.vdir.iterdir()), [f"{sid:05d}-horror-title.json", f"{sid:05d}-horror-title.mp4"])
+        meta = json.loads(naming.find(self.vdir, sid, ".json").read_text())
         self.assertEqual(meta["file"], out.name)
         self.assertTrue(meta["shorts_eligible"])
 
@@ -111,7 +122,7 @@ class MakeVideoTests(unittest.TestCase):
         sid = self.add_story(scores)
         with patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
             self.run_video(sid)
-        return json.loads((self.vdir / f"{sid:05d}.json").read_text())["description"]
+        return json.loads(naming.find(self.vdir, sid, ".json").read_text())["description"]
 
     def test_imported_detection(self):
         self.assertIn("Narrated by a synthetic voice.", self.imported_meta(json.dumps({"source": "imported"})))
@@ -124,7 +135,7 @@ class MakeVideoTests(unittest.TestCase):
              patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")), \
              patch("builtins.print") as pr:
             self.run_video(sid)
-        self.assertFalse(json.loads((self.vdir / f"{sid:05d}.json").read_text())["shorts_eligible"])
+        self.assertFalse(json.loads(naming.find(self.vdir, sid, ".json").read_text())["shorts_eligible"])
         self.assertTrue(any("NOT count" in str(c.args[0]) for c in pr.call_args_list if c.args))
 
 

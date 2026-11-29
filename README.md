@@ -123,6 +123,15 @@ Never deleted: `footage/`, `music/`, `samples/`, `models/`, `config.json`, `secr
 anything already uploaded to YouTube. Wiping upload history means a story could be uploaded a
 second time. Wiping premise memory lets later batches repeat old ideas.
 
+## File names
+
+Files are named `ID-genre-title-words`, for example `videos/00129-horror-the-night-guard-told-me.mp4`
+with a matching `.json`, and `out/00129-horror-....txt` for the story text. The zero-padded id comes
+first so files sort in creation order and the id stays the key. Old files named just `00129.mp4`
+keep working everywhere. To rename them: `python naming.py migrate` shows what would change and
+`python naming.py migrate --apply` does it (it also updates the database and each video's `.json`).
+Re-rendering a video removes the files it had under the old name.
+
 ## Titles and hashtags
 
 Each rendered video's `videos/NNNNN.json` now also has `upload_title` (a hook of about 70

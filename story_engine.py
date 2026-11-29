@@ -71,6 +71,7 @@ import numpy as np
 import local_story
 import app_config
 import horror_seeds
+import naming
 
 app_config.install_defaults()
 
@@ -1369,14 +1370,15 @@ def save_approved(db, genre, premise, story, scores, p_emb, s_emb) -> int:
     db.commit()
     sid = cur.lastrowid
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / f"{sid:05d}.json").write_text(
+    name = naming.stem(sid, genre, story["title"])
+    (OUT_DIR / f"{name}.json").write_text(
         json.dumps(
             {"id": sid, "genre": genre, "title": story["title"], "body": story["body"],
              "premise": premise["premise"], "scores": scores},
             indent=2,
         )
     )
-    (OUT_DIR / f"{sid:05d}.txt").write_text(story["body"] + "\n")
+    (OUT_DIR / f"{name}.txt").write_text(story["body"] + "\n")
     return sid
 
 

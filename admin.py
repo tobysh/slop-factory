@@ -25,6 +25,7 @@ import sys
 import time
 from pathlib import Path
 
+import naming
 import story_engine as se
 
 ROOT = Path(__file__).resolve().parent
@@ -37,8 +38,8 @@ CATEGORIES = {
     "history": "Upload history (records what is already on YouTube)",
     "usage": "Token usage log",
 }
-VIDEO_FILE = re.compile(r"^\d{5,}(\.mp4|\.json|\.part\.mp4|\.json\.tmp)$")
-OUT_FILE = re.compile(r"^\d{5,}\.(json|txt)$")
+VIDEO_FILE = re.compile(naming.ID_PART + r"(\.mp4|\.json|\.part\.mp4|\.json\.tmp)$")
+OUT_FILE = re.compile(naming.ID_PART + r"\.(json|txt)$")
 
 
 class Locations:

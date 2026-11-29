@@ -38,6 +38,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import app_config
+import naming
 import story_engine as se
 
 ROOT = Path(__file__).resolve().parent
@@ -95,7 +96,7 @@ def sync_queue(con, require_review=True, video_dir=None):
     for sid, in con.execute("SELECT story_id FROM videos ORDER BY story_id").fetchall():
         if con.execute("SELECT 1 FROM uploads WHERE story_id=? AND platform=?", (sid, PLATFORM)).fetchone():
             continue
-        if not (video_dir / f"{sid:05d}.mp4").is_file() or not (video_dir / f"{sid:05d}.json").is_file():
+        if not naming.find(video_dir, sid, ".mp4") or not naming.find(video_dir, sid, ".json"):
             continue
         con.execute("INSERT INTO uploads (story_id, platform, status, queued) VALUES (?,?,?,?)",
                     (sid, PLATFORM, "approved" if not require_review else "review", time.time()))
@@ -142,8 +143,11 @@ def run_queue(con, upload, cfg, video_dir=None, now=time.time, dry_run=False, lo
             log(f"[dry run] would upload {sid:05d}")
             continue
         try:
-            meta = json.loads((video_dir / f"{sid:05d}.json").read_text(encoding="utf-8"))
-            remote = upload(meta, video_dir / f"{sid:05d}.mp4", cfg)
+            meta_file, video_file = naming.find(video_dir, sid, ".json"), naming.find(video_dir, sid, ".mp4")
+            if not meta_file or not video_file:
+                raise PublishError(f"The video files for {sid:05d} are missing from {video_dir}.")
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            remote = upload(meta, video_file, cfg)
         except SetupError:
             raise   # nothing is marked failed: fix the setup and run again
         except QuotaExceeded as exc:

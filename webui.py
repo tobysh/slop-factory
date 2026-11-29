@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, urlparse
 
 import admin
 import app_config
+import naming
 import readiness
 import story_engine as se
 import video_stage as vs
@@ -163,8 +164,7 @@ def calibration():
 
 
 def video_path(sid):
-    p = vs.VIDEO_DIR / f"{sid:05d}.mp4"
-    return p if p.is_file() else None
+    return naming.find(vs.VIDEO_DIR, sid, ".mp4")
 
 
 def list_stories():
@@ -189,15 +189,17 @@ def get_story(sid):
     if not r:
         return None
     meta = None
-    mp = vs.VIDEO_DIR / f"{sid:05d}.json"
-    if video_path(sid) and mp.is_file():
+    mp = naming.find(vs.VIDEO_DIR, sid, ".json")
+    if video_path(sid) and mp:
         try:
             meta = json.loads(mp.read_text())
         except ValueError:
             pass
     return {"id": r[0], "genre": r[1], "premise": r[2], "twist": r[3], "title": r[4], "body": r[5],
             "scores": json.loads(r[6] or "{}"), "words": len(r[5].split()), "human_rating": r[7],
-            "has_video": video_path(sid) is not None, "video_meta": meta}
+            "has_video": video_path(sid) is not None, "video_meta": meta,
+            "video_file": video_path(sid).name if video_path(sid) else None,
+            "file_stem": naming.stem(r[0], r[1], r[4])}
 
 
 def delete_story(sid):
@@ -209,10 +211,8 @@ def delete_story(sid):
         pass
     con.commit()
     con.close()
-    for ext in ("mp4", "json"):
-        (vs.VIDEO_DIR / f"{sid:05d}.{ext}").unlink(missing_ok=True)
-    for ext in ("json", "txt"):
-        (se.OUT_DIR / f"{sid:05d}.{ext}").unlink(missing_ok=True)
+    for path in naming.files_for(vs.VIDEO_DIR, sid) + naming.files_for(se.OUT_DIR, sid):
+        path.unlink(missing_ok=True)
 
 
 SAMPLE_RE = re.compile(r"^([a-z]+)_(\d+)\.txt$")
@@ -420,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not s:
                     return self._send(404, "Not found", "text/plain")
                 return self._send(200, f"{s['title']}\n\n{s['body']}\n", "text/plain",
-                                  {"Content-Disposition": f'attachment; filename="story_{s["id"]:05d}.txt"'})
+                                  {"Content-Disposition": f'attachment; filename="{s["file_stem"]}.txt"'})
             if u.path == "/api/video":
                 p = video_path(int(q["id"]))
                 return self._file(p, "video/mp4") if p else self._send(404, "Not found", "text/plain")
@@ -752,7 +752,7 @@ async function view(id){const s=await api('/api/story?id='+id);viewId=id;$('view
  $('vrate').value=s.human_rating==null?'':s.human_rating;$('vpremise').textContent=s.premise;
  const bait=(s.scores&&s.scores.comment_bait)||[];$('vbait').classList.toggle('hidden',!bait.length);$('vbait').textContent='Planted for comments: '+bait.join(' · ');$('vbody').textContent=s.body;$('vdl').href='/api/story.txt?id='+id;
  $('vvidbox').classList.toggle('hidden',!s.has_video);const vid=$('vvid');
- if(s.has_video){const src='/api/video?id='+id+'&t='+Date.now();vid.src=src;$('vviddl').href=src;$('vviddl').download=`${String(id).padStart(5,'0')}.mp4`;const m=s.video_meta;
+ if(s.has_video){const src='/api/video?id='+id+'&t='+Date.now();vid.src=src;$('vviddl').href=src;$('vviddl').download=s.video_file||`${String(id).padStart(5,'0')}.mp4`;const m=s.video_meta;
   $('vvmeta').textContent=m?`${m.duration}s · ${m.format}`+(m.format==='vertical'&&!m.shorts_eligible?' · too long for Shorts':'')+(m.tiktok_rewards_eligible===false?' · under 1 min for TikTok rewards':''):'';$('vcap').dataset.text=m?m.description:s.title}
  else{vid.removeAttribute('src');vid.load()}
  $('viewer').scrollIntoView({behavior:'smooth'})}

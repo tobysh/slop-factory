@@ -73,6 +73,7 @@ import numpy as np
 import story_engine as se
 import local_narration as local_tts
 import metadata
+import naming
 
 NARRATION = {
     "backend": os.environ.get("VIDEO_TTS", "kokoro" if local_tts.ready() else "edge"),
@@ -738,8 +739,9 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         meta_scores = None
     imported = isinstance(meta_scores, dict) and meta_scores.get("source") == "imported"
     W, H = FORMATS[args.format]
-    out = VIDEO_DIR / f"{sid:05d}.mp4"
-    part = VIDEO_DIR / f"{sid:05d}.part.mp4"  # render target; renamed onto `out` only after ffmpeg succeeds
+    name = naming.stem(sid, genre, title)
+    out = VIDEO_DIR / f"{name}.mp4"
+    part = VIDEO_DIR / f"{name}.part.mp4"  # render target; renamed onto `out` only after ffmpeg succeeds
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="vid_"))
     t0 = time.time()
@@ -859,6 +861,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
     meta_tmp = meta_path.with_name(meta_path.name + ".tmp")
     meta_tmp.write_text(json.dumps(meta, indent=2))
     os.replace(meta_tmp, meta_path)
+    naming.remove_others(VIDEO_DIR, sid, out)   # a re-render replaces files that used the old name
     con.execute("INSERT OR REPLACE INTO videos (story_id, path, fmt, created) VALUES (?,?,?,?)",
                 (sid, str(out), args.format, time.time()))
     con.commit()

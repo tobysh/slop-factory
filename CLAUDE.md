@@ -72,7 +72,9 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   qwen3:8b invents contradictions.
 - Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
   has historically been the most common reason.
-- Videos render to `NNNNN.part.mp4` and are renamed when finished. Never write
+- File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like
+  `f"{sid:05d}.mp4"`: use `naming.stem()`, `find()` and `files_for()`, which also accept legacy bare-id names.
+- Videos render to `<stem>.part.mp4` and are renamed when finished. Never write
   straight to the final path.
 - Monetisation: avoid anything that looks mass-produced or misleading. Keep content
   fiction, disclose AI and synthetic voices (already in the metadata), never ask
