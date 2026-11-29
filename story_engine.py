@@ -101,13 +101,13 @@ EFFORT = {k: os.environ.get(f"STORY_EFFORT_{k.upper()}", v) for k, v in
             "compare": "low"}.items()}
 MAX_TOKENS = 16000
 
-PREMISE_SIM_MAX = float(app_config.DEFAULTS.get("premise_sim", 0.78))    # reject premise if cosine similarity to any past premise is above this
+PREMISE_SIM_MAX = float(os.environ.get("STORY_PREMISE_SIM") or app_config.DEFAULTS.get("premise_sim", 0.78))    # reject premise if cosine similarity to any past premise is above this
 STORY_SIM_MAX = 0.88      # reject written story if too similar to a past story
 NGRAM_OVERLAP_MAX = 0.10  # reject if this fraction of a story's phrases is copied from ONE earlier story
 NGRAM_COMMON_DF = 3       # phrases found in more than this many stories are stock phrases and are ignored
 RECENT_PREMISES_IN_PROMPT = 40
 PREMISE_BATCH_MAX = 10    # premises requested per call, however large --count is
-PASS_MEAN = float(app_config.DEFAULTS.get("pass_mean", 7.0))           # mean rubric score needed
+PASS_MEAN = float(os.environ.get("STORY_PASS_MEAN") or app_config.DEFAULTS.get("pass_mean", 7.0))           # mean rubric score needed
 PASS_MIN = 5              # no single score may be below this
 PAIRWISE_ROUNDS = int(os.environ.get("STORY_PAIRWISE_ROUNDS", "2"))      # head-to-head judgings vs your samples (0 = off)
 PAIRWISE_MIN_WINS = int(os.environ.get("STORY_PAIRWISE_MIN_WINS", "1"))  # wins needed out of those rounds
@@ -119,8 +119,46 @@ CONTINUITY_CHECK = os.environ.get("STORY_CONTINUITY", "1") != "0"  # separate ed
 ENGAGEMENT = os.environ.get("STORY_ENGAGEMENT", "1") != "0"        # end question + open loops for watch time
 COMMENT_BAIT = os.environ.get("STORY_COMMENT_BAIT", "1") != "0"    # planted details viewers will call out
 WORKERS = int(os.environ.get("STORY_WORKERS", "3"))  # stories written in parallel
-WPM = int(os.environ.get("STORY_WPM", "170"))  # measured: edge-tts en-GB-RyanNeural speaks ~172 wpm at +0%
-LENGTH_TOLERANCE = 0.18   # reject drafts more than this far from the target word count
+DEFAULT_WPM = 170         # edge-tts en-GB-RyanNeural measured ~172 wpm at +0%, but rendered videos play faster
+VIDEO_TAIL_SECONDS = 0.6  # silence the video stage adds after the narration
+
+
+def calibrate_wpm():
+    """Return (wpm, samples). STORY_WPM wins; else the median wpm of rendered videos (needs 3), else the default."""
+    env = os.environ.get("STORY_WPM")
+    if env:
+        return int(env), 0
+    try:
+        out = Path(os.environ.get("VIDEO_OUT", "videos"))
+        db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
+        try:
+            rates = []
+            for f in sorted(out.glob("[0-9]*.json")):
+                try:
+                    meta = json.loads(f.read_text(encoding="utf-8"))
+                    row = db.execute("SELECT title, body FROM stories WHERE id=?", (int(meta["story_id"]),)).fetchone()
+                    spoken = float(meta["duration"]) - VIDEO_TAIL_SECONDS
+                    wpm = len(f"{row[0]} {row[1]}".split()) / (spoken / 60)
+                except Exception:
+                    continue
+                if 100 <= wpm <= 300:
+                    rates.append(wpm)
+        finally:
+            db.close()
+        if len(rates) >= 3:
+            rates.sort()
+            mid = len(rates) // 2
+            return round(rates[mid] if len(rates) % 2 else (rates[mid - 1] + rates[mid]) / 2), len(rates)
+    except Exception:
+        pass
+    return DEFAULT_WPM, 0
+
+
+WPM, WPM_SAMPLES = calibrate_wpm()
+LENGTH_TOLERANCE = 0.18   # long-form drafts more than this far from the target word count are rejected
+SHORT_FORM_SECONDS = (62, 176)  # short-form drafts are accepted when the estimated spoken time is in this range
+SHORT_FORM_TARGET_SHARE = (0.6, 1.25)  # ...and the body is within this share of the target word count
+LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.35"))  # local models undershoot: ask for more
 LONG_FORM_WORDS = 300     # above this, plan beats first
 DEFAULT_MINUTES = float(os.environ.get("STORY_MINUTES", "2.7"))  # story body; with the headline read first this
                           # lands just under the 3 min Shorts/Reels limit (the video stage speeds up anything over)
@@ -808,10 +846,38 @@ def beat_ranges(beats: str, parts: int):
     return [(nums[bounds[i]], nums[bounds[i + 1] - 1]) for i in range(parts)]
 
 
+def prompt_words(words):
+    """Body words to ask the model for. Local models undershoot, so they are asked for more than the target."""
+    return round(words * LOCAL_WORD_OVERSHOOT) if BACKEND == "local" else words
+
+
+def spoken_seconds(title, body):
+    return (len(str(title).split()) + len(body.split())) / WPM * 60 + VIDEO_TAIL_SECONDS
+
+
+def length_bounds(words, title=""):
+    """(min, max) body words accepted for a target: by spoken time for short-form, else +/- LENGTH_TOLERANCE."""
+    if words <= SHORT_FORM_MAX_WORDS:
+        t = len(str(title).split())
+        lo, hi = SHORT_FORM_SECONDS
+        # Platform limits are hard bounds; the target still matters so a 1.5 min request is not a 3 min video.
+        return (max(math.ceil((lo - VIDEO_TAIL_SECONDS) * WPM / 60) - t, math.ceil(words * SHORT_FORM_TARGET_SHARE[0])),
+                min(math.floor((hi - VIDEO_TAIL_SECONDS) * WPM / 60) - t, math.floor(words * SHORT_FORM_TARGET_SHARE[1])))
+    return math.ceil(words * (1 - LENGTH_TOLERANCE)), math.floor(words * (1 + LENGTH_TOLERANCE))
+
+
+def length_ok(words, title, body):
+    if words <= SHORT_FORM_MAX_WORDS:
+        lo, hi = length_bounds(words, title)
+        return lo <= len(body.split()) <= hi
+    return abs(len(body.split()) - words) / words <= LENGTH_TOLERANCE
+
+
 def local_length_plan(words):
     """Give smaller local models a concrete allocation rather than just a total."""
     if BACKEND != "local":
         return ""
+    words = prompt_words(words)
     paragraphs = max(2, round(words / 75))
     return (f"\nLength plan: write about {paragraphs} developed paragraphs, averaging "
             f"{round(words / paragraphs)} words each, for {words} BODY words total. "
@@ -822,13 +888,14 @@ def local_length_plan(words):
 def expand_local_draft(story, words, context, schema):
     """One measured expansion before the ordinary rejection/quality checks."""
     actual = len(story["body"].split())
-    minimum = math.ceil(words * (1 - LENGTH_TOLERANCE))
-    if BACKEND != "local" or actual >= minimum or STOP.is_set():
+    minimum, maximum = length_bounds(words, story.get("title", ""))
+    if BACKEND != "local" or actual >= minimum or length_ok(words, story.get("title", ""), story["body"]) or STOP.is_set():
         return story
     print(f"[stage] Expanding short draft | {actual}/{words} words")
-    user = (f"Expand the draft below from {actual} to {words} body words: add about "
-            f"{words - actual} words. Return the COMPLETE expanded draft, not just additions. "
-            f"The body must be between {minimum} and {math.floor(words * (1 + LENGTH_TOLERANCE))} words. "
+    goal = prompt_words(words)
+    user = (f"Expand the draft below from {actual} to {goal} body words: add about "
+            f"{goal - actual} words. Return the COMPLETE expanded draft, not just additions. "
+            f"The body must be between {minimum} and {maximum} words. "
             "Preserve the existing plot, facts, character identities, voice and ending. Insert meaningful "
             "action, dialogue and concrete consequences into the existing scenes before the ending. "
             "Do not pad with repetition, a recap, or unrelated events. Preserve all supplied JSON fields.\n"
@@ -889,7 +956,7 @@ Full plan (keep every name, age, number and fact exactly as listed):
 {"Story so far:" + chr(10) + so_far if so_far else ""}
 
 Rules:
-- LENGTH of this part: about {per} words (at least {int(per * 0.85)}). Do not stop early.
+- LENGTH of this part: about {prompt_words(per)} words (at least {int(prompt_words(per) * 0.85)}). Do not stop early.
 {local_length_plan(per)}
 - Complete, connected sentences with varied lengths and a natural spoken rhythm; coherent paragraphs
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers and
@@ -982,7 +1049,7 @@ Twist/ending: {premise['twist']}
 Suggested opening line: {premise.get('hook', '')}
 {examples}{plan}{revise}
 Rules:
-- LENGTH: {words} BODY words, excluding the title (acceptable range {int(words*(1-LENGTH_TOLERANCE))}-{int(words*(1+LENGTH_TOLERANCE))}). It is read aloud, about {minutes:.1f} minutes. Do not stop early.
+- LENGTH: {prompt_words(words)} BODY words, excluding the title (acceptable range {max(length_bounds(words)[0], int(words*(1-LENGTH_TOLERANCE)))}-{min(length_bounds(words)[1], int(words*(1+LENGTH_TOLERANCE)))}). It is read aloud, about {minutes:.1f} minutes. Do not stop early.
 {local_length_plan(words)}- {pacing}
 - Complete, connected sentences with varied lengths and a natural spoken rhythm; coherent paragraphs
   separated by blank lines. Do not put every sentence in its own paragraph. Spell out numbers
@@ -1259,6 +1326,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     if ask_style in ASK_STYLES:
         ASK_STYLE = ask_style
     _RUN_WORDS[0] = words
+    if WPM_SAMPLES:
+        print(f"Using measured speaking rate {WPM} wpm from {WPM_SAMPLES} rendered videos")
     workers = max(1, workers or WORKERS)
     if genre == "askreddit":
         print(f"AskReddit style: {'one long answer' if ASK_STYLE == 'single' else 'several shorter answers'}")
@@ -1354,10 +1423,14 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                                     pick_samples(samples, SAMPLES_PER_PROMPT))
 
             wc = len(story["body"].split())
-            if abs(wc - words) / words > LENGTH_TOLERANCE:
-                direction = "too short. Expand scenes with more dialogue and detail" if wc < words else "too long. Tighten"
-                notes = (f"Draft is {wc} words; target {words}, allowed "
-                         f"{math.ceil(words * (1 - LENGTH_TOLERANCE))}-{math.floor(words * (1 + LENGTH_TOLERANCE))}: "
+            if not length_ok(words, story["title"], story["body"]):
+                lo, hi = length_bounds(words, story["title"])
+                direction = "too short. Expand scenes with more dialogue and detail" if wc < lo else "too long. Tighten"
+                if words <= SHORT_FORM_MAX_WORDS:
+                    spoken = f"about {spoken_seconds(story['title'], story['body']):.0f} seconds spoken; platform limit {SHORT_FORM_SECONDS[0]}-{SHORT_FORM_SECONDS[1]} seconds"
+                else:
+                    spoken = f"target {words}"
+                notes = (f"Draft is {wc} words ({spoken}), i.e. body of {lo}-{hi} words: "
                          f"{direction}. Keep everything that works.")
                 reject("wrong_length", p, p_vec, story, feedback=notes)
                 explain_rejection("wrong_length", notes)
@@ -1384,7 +1457,6 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             print(f"[stage] Scoring draft {draft}/{max_drafts} | {story['title']}")
             scores = score_story(story, words)
             if not passes(scores):
-                notes = scores["notes"] or "Improve hook, twist and pacing."
                 detail = score_failure_reason(scores)
                 notes = detail
                 repair_pending = not repair_used and draft < max_drafts and worth_repairing(scores)

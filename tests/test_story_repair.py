@@ -40,8 +40,8 @@ class StoryRepairTests(unittest.TestCase):
 
     def test_run_repairs_then_rechecks_and_approves(self):
         premise = {'premise': 'A locked door', 'twist': 'A second key', 'hook': ''}
-        original = {'title': 'The Door', 'body': ' '.join(['word'] * 80)}
-        repaired = dict(original, body=' '.join(['fixed'] * 80))
+        original = {'title': 'The Door', 'body': ' '.join(['word'] * 180)}
+        repaired = dict(original, body=' '.join(['fixed'] * 180))
         low = {key: 8 for key in se.SCORE_KEYS}
         low.update(policy_ok=True, voice=4, notes='Identify the speaker')
         good = dict(low, voice=8)
@@ -56,14 +56,14 @@ class StoryRepairTests(unittest.TestCase):
             repair = stack.enter_context(patch.object(se, 'repair_story', return_value=repaired))
             scorer = stack.enter_context(patch.object(se, 'score_story', side_effect=[low, good]))
             continuity = stack.enter_context(patch.object(se, 'check_continuity', return_value=[]))
-            for name, value in [('CONTINUITY_CHECK', True), ('PASS_MIN', 5), ('PASS_MEAN', 7), ('BACKEND', 'api'), ('MAX_REWRITES', 2)]:
+            for name, value in [('CONTINUITY_CHECK', True), ('PASS_MIN', 5), ('PASS_MEAN', 7), ('BACKEND', 'api'), ('MAX_REWRITES', 2), ('WPM', 170)]:
                 stack.enter_context(patch.object(se, name, value))
             stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             se.STOP.clear()
             self.addCleanup(se.STOP.clear)
             self.addCleanup(setattr, se._usage_context, 'tracker', None)
             path = str(root / 'stories.db')
-            self.assertEqual(se.run('horror', 1, 80, db_path=path, workers=1), 1)
+            self.assertEqual(se.run('horror', 1, 180, db_path=path, workers=1), 1)
             writer.assert_called_once()
             repair.assert_called_once()
             self.assertEqual(scorer.call_count, 2)

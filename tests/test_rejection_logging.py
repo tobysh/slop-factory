@@ -19,7 +19,7 @@ class RejectionLoggingTests(unittest.TestCase):
         scores = {key: 8 for key in se.SCORE_KEYS}
         scores.update(voice=4, policy_ok=True, notes='Dialogue does not identify the speaker.')
         short = {'title': 'The Locked Room', 'body': 'too short'}
-        full = {'title': 'The Locked Room', 'body': ' '.join(['word'] * 80)}
+        full = {'title': 'The Locked Room', 'body': ' '.join(['word'] * 180)}
         def premises(*args):
             if premises.called:
                 se.STOP.set()
@@ -40,18 +40,19 @@ class RejectionLoggingTests(unittest.TestCase):
             stack.enter_context(patch.object(se, 'MAX_REWRITES', 2))
             stack.enter_context(patch.object(se, 'PASS_MIN', 5))
             stack.enter_context(patch.object(se, 'BACKEND', 'api'))
+            stack.enter_context(patch.object(se, 'WPM', 170))
             stack.enter_context(contextlib.redirect_stdout(output))
             se.STOP.clear()
             self.addCleanup(se.STOP.clear)
             db_path = str(Path(tmp) / 'stories.db')
-            self.assertEqual(se.run('horror', 1, 80, db_path=db_path, workers=1), 0)
+            self.assertEqual(se.run('horror', 1, 180, db_path=db_path, workers=1), 0)
             with contextlib.closing(sqlite3.connect(db_path)) as db:
                 rows = db.execute('SELECT scores FROM stories ORDER BY id').fetchall()
             self.assertEqual(len(rows), 3)
             self.assertTrue(all(json.loads(row[0])['rejection_feedback'] for row in rows))
         text = output.getvalue()
         self.assertIn('draft 1/3 | wrong length:', text)
-        self.assertIn('allowed 66-94', text)
+        self.assertIn('platform limit 62-176 seconds', text)
         self.assertIn('draft 2/3 | continuity:', text)
         self.assertIn('The key changes hands without explanation.', text)
         self.assertIn('scores below minimum 5: voice=4', text)
