@@ -111,6 +111,18 @@ drafts are eventually dropped. Failed attempts and feedback remain in the
 database for review. Repairs still send the draft as input and require another
 scoring pass, so token savings depend on the response and backend.
 
+## Admin and resets
+
+The **Admin** tab (or `python admin.py`) deletes generated data for a fresh start: rendered
+videos, approved stories, rejected drafts, premise memory, upload history and the usage log,
+individually or all at once (**Select everything** also restarts numbering at 1). You must type
+`DELETE`, nothing runs while a job is active, and a database backup is saved to `backups/`
+first (restore by copying it over `stories.db` while the app is stopped).
+
+Never deleted: `footage/`, `music/`, `samples/`, `models/`, `config.json`, `secrets/`, and
+anything already uploaded to YouTube. Wiping upload history means a story could be uploaded a
+second time. Wiping premise memory lets later batches repeat old ideas.
+
 ## Publishing
 
 Rendered videos go through a queue: `rendered -> review -> approved -> uploaded`.

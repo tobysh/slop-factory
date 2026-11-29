@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import admin
 import app_config
 import readiness
 import story_engine as se
@@ -285,6 +286,12 @@ def ensure_idle():
             raise ValueError("Settings cannot be changed while a job is running. Stop the job or wait for it to finish.")
 
 
+def ensure_not_running(action):
+    with JOB_LOCK:
+        if JOB["running"]:
+            raise ValueError(f"{action} is not possible while a job is running. Stop the job or wait for it to finish.")
+
+
 def apply_settings(d):
     if isinstance(d.get("local"), dict):
         config = d["local"]
@@ -398,6 +405,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/status":
                 return self._json({"job": JOB, "log": LOG.tail(), "settings": settings(), "genres": list(se.GENRES),
                                    "wpm": se.WPM, "activity": LOG.activity()})
+            if u.path == "/api/admin/inventory":
+                return self._json({"inventory": admin.inventory(admin.Locations()), "running": JOB["running"],
+                                   "confirm": admin.CONFIRM_WORD})
             if u.path == "/api/calibration":
                 return self._json(calibration())
             if u.path == "/api/stories":
@@ -492,6 +502,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sample/delete":
                 safe_sample_path(d["name"]).unlink(missing_ok=True)
                 return self._json({"ok": True})
+            if path == "/api/admin/wipe":
+                ensure_not_running("Deleting data")
+                chosen = d.get("categories")
+                if not isinstance(chosen, list) or not all(isinstance(c, str) for c in chosen):
+                    raise ValueError("Choose what to delete.")
+                report = admin.wipe(chosen, admin.Locations(), d.get("confirm"), log=lambda *_: None)
+                return self._json({"ok": True, "report": report, "inventory": admin.inventory(admin.Locations())})
             if path == "/api/settings":
                 ensure_idle()
                 apply_settings(d)
@@ -633,15 +650,45 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
  <div class="gap"><button class="btn" id="ssave">Save settings</button><span id="setmsg" class="dim" style="align-self:center"></span></div>
  <p class="dim" id="env"></p><p class="dim">Settings last until you restart the web UI. To make them permanent, edit the constants at the top of story_engine.py.</p>
 </div></section>
+<section id="tab-admin" class="hidden"><div class="page-title"><span class="eyebrow">ADMIN</span><h2>Admin</h2><p class="dim">Delete generated data for a fresh start. A database backup is saved to <code>backups/</code> first. Footage, music, samples, models, settings and your YouTube sign-in are never touched.</p></div>
+ <div class="card"><h3>Choose what to delete</h3><div id="admin-list"></div>
+  <div class="gap"><button class="btn sec" id="admin-all">Select everything</button><button class="btn sec" id="admin-none">Clear</button></div>
+  <p class="dim small" id="admin-note" style="margin-top:12px"></p></div>
+ <div class="card"><h3>Confirm</h3><div class="row"><div><label id="admin-label">Type DELETE to confirm</label><input id="admin-confirm" autocomplete="off" spellcheck="false"></div>
+  <button class="btn bad" id="admin-go" disabled>Delete selected</button></div><p id="admin-msg" class="dim" style="margin-top:12px" aria-live="polite"></p></div>
+</section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const api=async(p,body)=>{const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json();if(j.error)throw new Error(j.error);return j};
-const tabs=['generate','library','samples','settings'];let cur='generate',status=null,viewId=null,wpm=145;
+const tabs=['generate','library','samples','settings','admin'];let cur='generate',status=null,viewId=null,wpm=145;
 $('nav').innerHTML=tabs.map(t=>`<button data-t="${t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('');
 $('nav').onclick=e=>{if(e.target.dataset.t)show(e.target.dataset.t)};
 function show(t){cur=t;tabs.forEach(x=>{$('tab-'+x).classList.toggle('hidden',x!==t)});[...$('nav').children].forEach(b=>b.classList.toggle('on',b.dataset.t===t));
- if(t==='library')loadStories();if(t==='samples')loadSamples();if(t==='settings')loadSettings()}
+ if(t==='library')loadStories();if(t==='samples')loadSamples();if(t==='settings')loadSettings();if(t==='admin')loadAdmin()}
+let adminInfo=null;
+const adminNote={videos:'Videos waiting in the upload queue are removed too; uploaded ones stay on YouTube.',stories:'Also deletes the videos made from these stories.',premises:'The next batch may repeat old ideas.',history:'Without it, a story could be uploaded to YouTube a second time.'};
+function adminSelected(){return [...document.querySelectorAll('#admin-list input')].filter(i=>i.checked).map(i=>i.value)}
+function adminRefresh(){const sel=adminSelected();const word=adminInfo?adminInfo.confirm:'DELETE';
+ $('admin-go').disabled=!sel.length||$('admin-confirm').value!==word||adminInfo.running;
+ $('admin-note').textContent=sel.filter(k=>adminNote[k]).map(k=>adminNote[k]).join(' ')+(adminInfo&&adminInfo.running?' A job is running: stop it first.':'')}
+function adminRender(){const inv=adminInfo.inventory;const box=$('admin-list');box.innerHTML='';
+ for(const [k,v] of Object.entries(inv)){const row=document.createElement('label');row.style.cssText='display:flex;gap:10px;align-items:center;color:var(--text);padding:8px 0;border-bottom:1px solid var(--line)';
+  const cb=document.createElement('input');cb.type='checkbox';cb.value=k;cb.style.width='auto';cb.onchange=adminRefresh;
+  const name=document.createElement('span');name.style.flex='1';name.textContent=v.label;
+  const n=document.createElement('span');n.className='dim';n.textContent=`${v.count} · ${(v.bytes/1e6).toFixed(1)} MB`;
+  row.append(cb,name,n);box.appendChild(row)}
+ $('admin-label').textContent='Type '+adminInfo.confirm+' to confirm';adminRefresh()}
+async function loadAdmin(){try{adminInfo=await api('/api/admin/inventory');adminRender()}catch(e){$('admin-msg').textContent=e.message}}
+$('admin-confirm').oninput=adminRefresh;
+$('admin-all').onclick=()=>{document.querySelectorAll('#admin-list input').forEach(i=>i.checked=true);adminRefresh()};
+$('admin-none').onclick=()=>{document.querySelectorAll('#admin-list input').forEach(i=>i.checked=false);adminRefresh()};
+$('admin-go').onclick=async()=>{const cats=adminSelected();const whole=cats.length===Object.keys(adminInfo.inventory).length;
+ $('admin-go').disabled=true;$('admin-msg').textContent='Deleting…';
+ try{const r=await api('/api/admin/wipe',{categories:whole?['everything']:cats,confirm:$('admin-confirm').value});
+  adminInfo.inventory=r.inventory;$('admin-confirm').value='';adminRender();
+  $('admin-msg').textContent=`Done. Backup saved to ${r.report.backup||'(no database yet)'}.`;if(typeof loadStories==='function')loadStories()}
+ catch(e){$('admin-msg').textContent=e.message;adminRefresh()}};
 function hint(){const m=parseFloat($('minutes').value)||0;const fmt=$('fmt').value;
  const note=m>3.9?' Long-form: written in parts with a story plan, posts as a regular video (not a Short/Reel). Takes longer and costs more per story.':fmt!=='vertical'?'':m>2.9?' Over the 3 minute Shorts/Reels limit (videos get sped up, but only so far).':m<1.0?' Under a minute: not eligible for TikTok Creator Rewards.':' Good short-form length (the headline is read first, and anything that runs over 3 minutes is sped up to fit).';
  $('wordhint').textContent=`About ${Math.round(m*wpm)} words per story, read aloud at ${wpm} words per minute.`+note}
