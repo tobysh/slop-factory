@@ -458,7 +458,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Wait for the current job to finish before previewing a voice.")
                 voice = options["local_voice" if options["backend"] == "kokoro" else "edge_voice"]
                 with tempfile.TemporaryDirectory(prefix="voice_preview_") as tmp:
-                    audio, _ = vs.synth(text, Path(tmp) / "preview", options["backend"], voice, options["rate"])
+                    audio, _ = vs.voiced(text, Path(tmp) / "preview", options["backend"], voice, options["rate"],
+                                         options["speed"], options["pitch"])
                     return self._send(200, audio.read_bytes(), "audio/wav")
             if path == "/api/start":
                 genre = d.get("genre", "horror")
@@ -642,10 +643,12 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
   <div><label>Local voice</label><select id="tts_local_voice"></select></div>
   <div><label>Edge voice</label><select id="tts_edge_voice"><option>en-GB-RyanNeural</option><option>en-GB-SoniaNeural</option><option>en-US-GuyNeural</option><option>en-US-JennyNeural</option></select></div>
   <div><label>Speaking rate</label><select id="tts_rate"><option value="-10%">Slower (-10%)</option><option value="-5%">Relaxed (-5%)</option><option value="+0%">Normal</option><option value="+5%">Faster (+5%)</option><option value="+10%">Fast (+10%)</option></select></div>
+  <div><label>Voice speed (after synthesis)</label><select id="tts_speed"><option value="1">Normal</option><option value="1.1">1.1x</option><option value="1.2">1.2x</option><option value="1.3">1.3x · TikTok</option><option value="1.4">1.4x</option><option value="1.5">1.5x</option></select></div>
+  <div><label>Voice pitch</label><select id="tts_pitch"><option value="0">Natural</option><option value="1">Slightly higher (+1)</option><option value="2">Higher (+2)</option><option value="3">High (+3)</option><option value="4">Very high (+4)</option></select></div>
  </div>
  <p class="dim" id="tts_status"></p>
  <label>Voice preview text</label><textarea id="tts_text" rows="4" maxlength="1500">I found her in the kitchen, holding the letter with both hands. "Did you know about this?" she asked. I pulled out the chair beside her. "No. But we are going to sort it out together."</textarea>
- <div class="gap"><button class="btn sec" id="tts_preview">Preview voice</button><span class="dim" id="tts_message"></span></div>
+ <div class="gap"><button class="btn sec" id="tts_preview">Preview voice</button><button class="btn sec" id="tts_tiktok" title="Speed 1.3x, pitch +2, and a normal synthesis rate">TikTok voice preset</button><span class="dim" id="tts_message"></span></div>
  <audio id="tts_audio" controls class="hidden" style="margin-top:12px;width:100%"></audio>
  <div class="gap"><button class="btn" id="ssave">Save settings</button><span id="setmsg" class="dim" style="align-self:center"></span></div>
  <p class="dim" id="env"></p><p class="dim">Settings last until you restart the web UI. To make them permanent, edit the constants at the top of story_engine.py.</p>
@@ -772,9 +775,10 @@ function localSettings(){return {url:$('local_url').value.trim(),model:$('local_
 function showBackend(){const backend=$('backend').value;const local=['local','hybrid'].includes(backend);$('local_settings').classList.toggle('hidden',!local);$('m_write').disabled=backend!=='api';$('m_score').disabled=backend!=='api'}
 $('backend').onchange=showBackend;
 $('local_check').onclick=async()=>{const btn=$('local_check');btn.disabled=true;$('local_message').textContent='Checking Ollama…';try{const r=await api('/api/local/check',{local:localSettings()});$('local_models').replaceChildren(...r.models.map(m=>new Option(m,m)));$('local_message').textContent=r.message}catch(e){$('local_message').textContent=e.message}finally{btn.disabled=false}};
-function narrationSettings(){return {backend:$('tts_backend').value,local_voice:$('tts_local_voice').value,edge_voice:$('tts_edge_voice').value,rate:$('tts_rate').value}}
+function narrationSettings(){return {backend:$('tts_backend').value,local_voice:$('tts_local_voice').value,edge_voice:$('tts_edge_voice').value,rate:$('tts_rate').value,speed:parseFloat($('tts_speed').value),pitch:parseFloat($('tts_pitch').value)}}
 function selectValue(id,value){const el=$(id);if(![...el.options].some(o=>o.value===value))el.add(new Option(value,value));el.value=value}
 let previewUrl=null;
+$('tts_tiktok').onclick=()=>{$('tts_speed').value='1.3';$('tts_pitch').value='2';$('tts_rate').value='+0%';$('tts_message').textContent='TikTok voice selected: 1.3x, pitch +2, normal synthesis rate. Preview it, then Save settings.'};
 $('tts_preview').onclick=async()=>{const btn=$('tts_preview');btn.disabled=true;$('tts_message').textContent='Generating preview…';try{
  const r=await fetch('/api/narration/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({narration:narrationSettings(),text:$('tts_text').value})});
  if(!r.ok){const e=await r.json();throw new Error(e.error||'Voice preview failed')}
@@ -783,7 +787,7 @@ $('tts_preview').onclick=async()=>{const btn=$('tts_preview');btn.disabled=true;
 async function loadSettings(){const s=(await api('/api/status')).settings;for(const k of ['backend','pass_mean','premise_sim','samples_per_prompt','pairwise_rounds','pairwise_min_wins'])$(k).value=s[k];$('m_write').value=s.models.write;$('m_score').value=s.models.score;$('workers_s').value=s.workers;$('continuity').checked=s.continuity;$('engagement').checked=s.engagement;$('comment_bait').checked=s.comment_bait;
  $('local_url').value=s.local.url;$('local_model').value=s.local.model;selectValue('local_context',String(s.local.context));showBackend();
  $('tts_local_voice').replaceChildren(...Object.entries(s.local_voices).map(([value,label])=>new Option(label,value)));
- selectValue('tts_backend',s.narration.backend);selectValue('tts_local_voice',s.narration.local_voice);selectValue('tts_edge_voice',s.narration.edge_voice);selectValue('tts_rate',s.narration.rate);
+ selectValue('tts_backend',s.narration.backend);selectValue('tts_local_voice',s.narration.local_voice);selectValue('tts_edge_voice',s.narration.edge_voice);selectValue('tts_rate',s.narration.rate);selectValue('tts_speed',String(s.narration.speed));selectValue('tts_pitch',String(s.narration.pitch));
  $('tts_status').textContent=s.kokoro_ready?'Local voice files are installed. Preview voices to choose the delivery you prefer.':'Local voice files are missing. Run .venv/bin/python scripts/setup_kokoro.py to install them.';
  $('env').textContent=`Story model: ${s.backend==='hybrid'?s.local.model+' + Claude Code':s.backend==='local'?s.local.model:s.backend==='cli'?'Claude Code default':s.model}. API key found: ${s.has_api_key?'yes':'no'}. Claude Code CLI found: ${s.has_claude_cli?'yes':'no'}. ffmpeg found: ${s.has_ffmpeg?'yes':'no'}. Footage files: ${s.footage_files}.`}
 $('ssave').onclick=async()=>{try{await api('/api/settings',{local:localSettings(),narration:narrationSettings(),backend:$('backend').value,pass_mean:$('pass_mean').value,workers:$('workers_s').value,premise_sim:$('premise_sim').value,samples_per_prompt:$('samples_per_prompt').value,pairwise_rounds:$('pairwise_rounds').value,pairwise_min_wins:$('pairwise_min_wins').value,continuity:$('continuity').checked,engagement:$('engagement').checked,comment_bait:$('comment_bait').checked,models:{write:$('m_write').value,beats:$('m_write').value,score:$('m_score').value,compare:$('m_score').value,continuity:$('m_score').value}});$('setmsg').textContent='Saved to config.json';checkReadiness();setTimeout(()=>$('setmsg').textContent='',1500)}catch(e){$('setmsg').textContent=e.message}};

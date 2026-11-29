@@ -125,6 +125,14 @@ DEFAULT_WPM = 170         # edge-tts en-GB-RyanNeural measured ~172 wpm at +0%, 
 VIDEO_TAIL_SECONDS = 0.6  # silence the video stage adds after the narration
 
 
+def voice_speed():
+    """The post-synthesis voice speed currently configured (1.0 = unchanged); see video_stage --speed."""
+    try:
+        return max(0.5, float(os.environ.get("VIDEO_SPEED") or 1.0))
+    except ValueError:
+        return 1.0
+
+
 def calibrate_wpm():
     """Return (wpm, samples). STORY_WPM wins; else the median wpm of rendered videos (needs 3), else the default."""
     env = os.environ.get("STORY_WPM")
@@ -141,6 +149,9 @@ def calibrate_wpm():
                     row = db.execute("SELECT title, body FROM stories WHERE id=?", (int(meta["story_id"]),)).fetchone()
                     spoken = float(meta["duration"]) - VIDEO_TAIL_SECONDS
                     wpm = len(f"{row[0]} {row[1]}".split()) / (spoken / 60)
+                    # A video made with a sped-up voice says how fast it was; convert to the speed used now, so
+                    # videos rendered at different voice speeds still agree.
+                    wpm *= voice_speed() / max(0.5, float(meta.get("voice_speed") or 1.0))
                 except Exception:
                     continue
                 if 100 <= wpm <= 300:

@@ -80,6 +80,9 @@ NARRATION = {
     "local_voice": os.environ.get("KOKORO_VOICE", "bm_george"),
     "edge_voice": os.environ.get("VIDEO_VOICE", "en-GB-RyanNeural"),
     "rate": os.environ.get("VIDEO_RATE", "-5%"),
+    # Applied after synthesis (the "sped-up TikTok voice"): 1.3 is 30% faster; pitch is in semitones.
+    "speed": float(os.environ.get("VIDEO_SPEED", "1.0")),
+    "pitch": float(os.environ.get("VIDEO_PITCH", "0")),
 }
 
 
@@ -95,6 +98,14 @@ def narration_options(data):
     rate = result["rate"]
     if not isinstance(rate, str) or not re.fullmatch(r"[+-]\d+%", rate) or not -50 <= int(rate[:-1]) <= 50:
         raise ValueError("Speaking rate must be between -50% and +50%.")
+    try:
+        result["speed"], result["pitch"] = float(result["speed"]), float(result["pitch"])
+    except (TypeError, ValueError):
+        raise ValueError("Voice speed and pitch must be numbers.") from None
+    if not 1.0 <= result["speed"] <= 2.0:
+        raise ValueError("Voice speed must be between 1.0 and 2.0.")
+    if not -4.0 <= result["pitch"] <= 6.0:
+        raise ValueError("Voice pitch must be between -4 and +6 semitones.")
     return result
 
 
@@ -264,6 +275,71 @@ def edge_synth(text: str, out: Path, voice: str, rate: str):
     return marks
 
 
+_RUBBERBAND = []
+
+
+def has_rubberband() -> bool:
+    """ffmpeg's rubberband filter changes speed and pitch independently and sounds better than the fallback."""
+    if not _RUBBERBAND:
+        try:
+            _RUBBERBAND.append(" rubberband " in sh(["ffmpeg", "-hide_banner", "-filters"]))
+        except Exception:
+            _RUBBERBAND.append(False)
+    return _RUBBERBAND[0]
+
+
+def pitch_factor(semitones: float) -> float:
+    return 2 ** (semitones / 12)
+
+
+def atempo_chain(factor: float) -> str:
+    """atempo only accepts 0.5-2.0 per stage, so larger changes are chained."""
+    stages = []
+    while factor > 2.0:
+        stages.append(2.0)
+        factor /= 2.0
+    while factor < 0.5:
+        stages.append(0.5)
+        factor /= 0.5
+    stages.append(factor)
+    return ",".join(f"atempo={s:.5f}" for s in stages)
+
+
+def voice_filter(speed: float, pitch: float, sample_rate: int, rubberband: bool) -> str:
+    """ffmpeg filter that speeds the voice up by `speed` and raises its pitch by `pitch` semitones."""
+    p = pitch_factor(pitch)
+    if rubberband:
+        return f"rubberband=tempo={speed:.5f}:pitch={p:.5f}"
+    # Fallback: reading the samples faster raises pitch and speed together; tempo then removes the extra speed.
+    return f"asetrate={sample_rate * p:.2f},aresample={sample_rate},{atempo_chain(speed / p)}"
+
+
+def sample_rate(path) -> int:
+    return int(sh(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate",
+                   "-of", "csv=p=0", str(path)]).strip())
+
+
+def style_voice(audio: Path, words, speed: float, pitch: float):
+    """Speed up / raise the pitch of finished narration. Word timings from the voice engine are rescaled by the
+    measured change in length, so captions stay locked to the new audio. Returns (audio_path, words)."""
+    if abs(speed - 1.0) < 1e-6 and abs(pitch) < 1e-6:
+        return audio, words
+    rate = sample_rate(audio)
+    out = audio.with_name(audio.stem + "_styled.wav")
+    sh(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(audio), "-af",
+        voice_filter(speed, pitch, rate, has_rubberband()), "-ar", str(rate), "-ac", "1", "-c:a", "pcm_s16le", str(out)])
+    ratio = duration(out) / duration(audio)
+    if words:
+        words = [(w, s * ratio, e * ratio) for w, s, e in words]
+    return out, words
+
+
+def voiced(text: str, out_base: Path, backend: str, voice: str, rate: str, speed: float = 1.0, pitch: float = 0.0):
+    """synth() followed by the speed and pitch effect. Everything downstream (length limit, captions) sees the final audio."""
+    audio, words = synth(text, out_base, backend, voice, rate)
+    return style_voice(audio, words, speed, pitch)
+
+
 def synth(text: str, out_base: Path, backend: str, voice: str, rate: str):
     """Returns (audio_path, words) where words is exact word timing from the engine, or None if not available."""
     if backend == "edge":
@@ -371,11 +447,14 @@ def chunk_words(words, max_words, max_chars):
     return chunks
 
 
-def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", title_secs: float = 0.0) -> str:
+def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", title_secs: float = 0.0,
+             speed: float = 1.0) -> str:
     size = int(W * 0.095) if vertical else int(H * 0.069)  # big, short-form style captions
     tsize = int(W * 0.055) if vertical else int(H * 0.055)
     align, margin_v = (5, 0) if vertical else (2, int(H * 0.08))
     max_words, max_chars = (3, 18) if vertical else (6, 36)
+    if speed >= 1.25:   # a fast voice needs shorter caption chunks to stay readable
+        max_words, max_chars = (2, 14) if vertical else (4, 28)
     head = (
         f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
@@ -749,7 +828,8 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         head = spoken_title(title) if args.read_title else ""
         text = (head + "\n\n" if head else "") + body
         print(f"[{sid:05d}] {title[:80]}  ({len(body.split())} words, {args.format}, encoder: {enc_name})")
-        audio, words = synth(text, work / "narration", args.tts, args.voice, args.rate)
+        speed, pitch = getattr(args, "speed", 1.0), getattr(args, "pitch", 0.0)
+        audio, words = voiced(text, work / "narration", args.tts, args.voice, args.rate, speed, pitch)
         dur = duration(audio)
         limit = args.max_seconds if args.format == "vertical" else 0
         long_vertical = False
@@ -767,7 +847,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
                         print(f"  [warn] {dur:.0f}s needs more than +{MAX_SPEEDUP_PCT}% speed to fit; left as is")
                         break
                     print(f"  {dur:.0f}s is over the {limit:.0f}s limit: re-voicing at {pct:+d}% speed")
-                    audio, words = synth(text, work / "narration", args.tts, args.voice, f"{pct:+d}%")
+                    audio, words = voiced(text, work / "narration", args.tts, args.voice, f"{pct:+d}%", speed, pitch)
                     dur, base = duration(audio), pct
                     if dur + TAIL_SECONDS <= limit:
                         break
@@ -794,7 +874,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
             if card is None:
                 print("  pillow is not installed (pip install pillow): using the text card instead")
         text_card = card_end if (args.card != "off" and card is None) else 0.0
-        (work / "subs.ass").write_text(make_ass(words, W, H, args.format == "vertical", args.font, title, text_card),
+        (work / "subs.ass").write_text(make_ass(words, W, H, args.format == "vertical", args.font, title, text_card, speed),
                                        encoding="utf-8")
         total = dur + TAIL_SECONDS
         if long_vertical and total > SHORTS_MAX:
@@ -842,6 +922,8 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
     meta = {
         "story_id": sid, "title": short_title(title), "format": args.format, "file": out.name,
         "duration": round(total, 1),
+        "voice_speed": speed,
+        "voice_pitch": pitch,
         "description": f"{title}\n\n" + ("Narrated by a synthetic voice." if imported else
                        "This is a work of fiction, not a true account. The story was written with AI "
                        "and is read by a synthetic voice.") + "\n\n" + " ".join(dict.fromkeys(hashtags)),
@@ -880,6 +962,10 @@ def main(argv=None):
     ap.add_argument("--tts", choices=["edge", "kokoro", "piper", "silent"], default=NARRATION["backend"])
     ap.add_argument("--voice", default=None, help="voice name; defaults to the selected backend's configured voice")
     ap.add_argument("--rate", default=NARRATION["rate"], help="speaking rate, e.g. -5%% or +10%%")
+    ap.add_argument("--speed", type=float, default=NARRATION["speed"],
+                    help="speed the finished voice up after synthesis, 1.0-2.0 (1.3 is the usual TikTok voice)")
+    ap.add_argument("--pitch", type=float, default=NARRATION["pitch"],
+                    help="raise the pitch after synthesis, in semitones (+2 is slightly higher)")
     ap.add_argument("--no-read-title", dest="read_title", action="store_false",
                     help="do not read the headline aloud before the story")
     ap.add_argument("--card", choices=["post", "text", "off"], default="post",
@@ -905,6 +991,8 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, default=None)
     args = ap.parse_args(argv)
     args.voice = args.voice or NARRATION["local_voice" if args.tts == "kokoro" else "edge_voice"]
+    if not 1.0 <= args.speed <= 2.0 or not -4.0 <= args.pitch <= 6.0:
+        raise SystemExit("--speed must be 1.0-2.0 and --pitch between -4 and +6 semitones")
     if args.clip_min <= 0 or args.clip_min > args.clip_max:
         raise SystemExit("--clip-min must be above 0 and not larger than --clip-max")
     if not 0 <= args.crop_x <= 1 or not 0 <= args.music_volume <= 2 or args.max_wait < 0 or args.title_secs < 0:

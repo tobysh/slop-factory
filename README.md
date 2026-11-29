@@ -123,6 +123,20 @@ Never deleted: `footage/`, `music/`, `samples/`, `models/`, `config.json`, `secr
 anything already uploaded to YouTube. Wiping upload history means a story could be uploaded a
 second time. Wiping premise memory lets later batches repeat old ideas.
 
+## Fast, higher-pitched voice (TikTok style)
+
+Settings has **Voice speed** and **Voice pitch**, plus a **TikTok voice preset** button (1.3x, pitch +2,
+normal synthesis rate). The voice is made at its normal speed and then sped up and pitched in post, as
+the popular sped-up TikTok voices are, with the video itself at regular speed. From the command line:
+`video_stage.py --speed 1.3 --pitch 2`; in `config.json`: `"narration": {"speed": 1.3, "pitch": 2}`.
+Speed ranges from 1.0 to 2.0 and pitch from -4 to +6 semitones. It uses ffmpeg's `rubberband` filter
+when available and a plain ffmpeg method otherwise.
+
+Captions are timed from the sped-up audio (and show two words at a time when the speed is 1.25 or
+more), and the story length target follows the speed: the same number of minutes needs more words, which
+the measured speaking rate picks up automatically. Speed multiplies with the older **Speaking rate**
+setting, so set that back to Normal when using it.
+
 ## File names
 
 Files are named `ID-genre-title-words`, for example `videos/00129-horror-the-night-guard-told-me.mp4`

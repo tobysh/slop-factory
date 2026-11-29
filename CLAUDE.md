@@ -70,6 +70,10 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   rewrites. A continuity repair may decline (`allow_none`), and the checker isn't rerun.
   `verified_issues()` drops continuity issues whose quotes don't appear in the story:
   qwen3:8b invents contradictions.
+- Voice speed/pitch are applied after synthesis by `video_stage.voiced()` / `style_voice()` (`--speed`,
+  `--pitch`, `narration.speed/pitch`). Word timings are always rescaled or re-measured on the final audio so
+  captions stay in sync; `voice_speed` is stored in each video's json and `calibrate_wpm()` normalises by it.
+  Call `voiced()`, not `synth()`, anywhere that produces narration for a video.
 - Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
   has historically been the most common reason.
 - File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like
