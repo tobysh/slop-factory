@@ -43,9 +43,10 @@ Claude, Ollama or Edge TTS, and never write to the real `stories.db`.
 ## Configuration
 
 Precedence: CLI flags > environment variables > `config.json` > built-in defaults.
-Exceptions: `pass_mean` and `premise_sim` are read from `config.json` only. The web UI
+The web UI
 changes settings by assigning `story_engine` / `video_stage` module globals and saves
-them through `app_config.save()`. Keep API keys in the environment, never in
+them through `app_config.save()`. Settings changes are refused while a job runs
+(`ensure_idle()`). Keep API keys in the environment, never in
 `config.json`.
 
 Backends: `api` (Anthropic SDK), `cli` (`claude -p`), `local` (Ollama), `hybrid`
@@ -56,10 +57,14 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
 
 - Output is 9:16, 1080x1920, 30 fps, loudness -14 LUFS. Vertical videos must stay
   under 180 s (Shorts/Reels) and should be over 61 s (TikTok Creator Rewards).
-- Story length is set in words via `STORY_WPM` (170). Real renders run at about
-  184–200 wpm with Kokoro at +10%, so minute-based targets come out short.
-- Wrong length is by far the most common rejection reason. Check `stories.db`
-  rejection counts before tuning thresholds.
+- Words per minute come from `calibrate_wpm()`: the median of rendered videos, or
+  `STORY_WPM`, or 170 as a fallback. Short-form drafts pass `length_ok()` when they fit
+  62–176 s spoken and are 60–125% of the target; long-form uses ±18% of the target
+  words. Local models are asked for 1.35× the words (`STORY_LOCAL_OVERSHOOT`).
+- Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
+  has historically been the most common reason.
+- Videos render to `NNNNN.part.mp4` and are renamed when finished. Never write
+  straight to the final path.
 - Monetisation: avoid anything that looks mass-produced or misleading. Keep content
   fiction, disclose AI and synthetic voices (already in the metadata), never ask
   viewers for likes or follows (engagement-bait), and use only footage and music the
