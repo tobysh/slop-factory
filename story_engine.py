@@ -711,7 +711,8 @@ def propose_premises(genre: str, n: int, avoid: list[str]):
         avoid = [a.split(" (twist:")[0][:110] for a in avoid[:12]]  # a long list of one template anchors the model
         premise_focus = (f"Each premise must be built from its own constraints below (use all of them):\n"
                          f"{horror_seeds.seed_lines(n)}\n\nDo NOT write any of these, the library is full of them:\n"
-                         f"{horror_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.")
+                         f"{horror_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.\n"
+                         f"{horror_seeds.PREMISE_NOTE}")
     else:
         premise_focus = "Propose premises with room for a confrontation and escalating consequences."
     avoid_txt = "\n".join(f"- {a}" for a in avoid) or "(none yet)"

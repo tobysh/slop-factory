@@ -156,7 +156,7 @@ def seed_lines(n, rng=random):
     return "\n".join(
         f"{i + 1}. Type: {mechanisms[i][0]} horror. Wrongness: {mechanisms[i][1]}. Setting: {settings[i]}. "
         f"Narrator: {narrators[i]}. "
-        f"Ending: {rng.choice(ENDINGS)}. Told as: {rng.choice(FORMS)}."
+        f"Final sting after the climax: {rng.choice(ENDINGS)}. Told as: {rng.choice(FORMS)}."
         for i in range(n))
 
 
@@ -176,24 +176,38 @@ CRAFT = """- This is real horror: psychological or body horror in the style of o
   showing the narrator has misunderstood it. Each paragraph shows a new, worse implication.
 - Restraint beats gore. Imply the threat, show it for one sentence, then cut away. Never describe the
   entity fully and never explain what it is, what it wants or why. The listener's imagination does that.
-  Leave one question open that the listener will keep thinking about afterwards.
+  Leave one question open that the listener will keep thinking about afterwards (not about what happened).
 - The narrator behaves plausibly and rationalises at first, then tests the wrongness (checks the camera,
   asks someone, goes back). Fear shows in small physical details and what the narrator avoids doing.
 - Keep dialogue short and strange. A line that is almost normal but wrong lands harder than a
   confrontation. Do not stage arguments, accusations or an antagonist who doubles down.
 - Write for one narrator speaking aloud: plain, conversational, short sentences when the dread peaks.
   No melodrama, no exclamations, no screaming, no purple description.
-- The ending lingers. Land the final wrongness in the last paragraph, in a plain calm sentence, with no
-  reassurance, no moral, no recap and no explanation of the entity. Do NOT resolve the mystery. A brief
-  consequence is fine; closure is not. The last line should be the most unsettling one.
+- The story must CULMINATE. Spend the last third building to a climax that happens in real time, in
+  scene: the narrator does something decisive (opens the door, tests the rule, checks the proof, runs,
+  answers, looks) and the worst implication becomes undeniable and personal. Dramatise the moment
+  sentence by sentence; never summarise it or report it afterwards.
+- The climax must cost the narrator something irreversible: a person, their certainty, their name, a
+  part of their body, or their place in the world. After it, nothing is the same.
+- Then a sting of one to three short sentences: a final specific fact or image that makes it worse. It
+  is not an explanation and not reassurance. The last line is the most unsettling one.
+- Never end by waking up, "it was all in my head", a time-skip to a calm epilogue, police, arrests or
+  tidy consequences, a passive realisation with no action, or regret ('I should have turned on the
+  light'). Do not explain what the entity is. Leave one question open.
 - Style examples are references only. Match their patience and specificity, never reuse plots or lines.
 """
 
-ENDING_RULE = ("Land the final unsettling image in the last paragraph. Do not explain the entity, resolve the "
-               "mystery or reassure. End on the most unsettling plain sentence.")
+ENDING_RULE = ("Spend the last third building to a climax in real time, in scene: the narrator does something "
+               "decisive and the worst implication becomes undeniable, at an irreversible cost. Then one to three "
+               "short sentences of final sting. No waking up, no calm epilogue, no explaining the entity, no reassurance.")
 
-BEATS_ENDING = ("Use the closing beats for the final wrongness landing: no explanation of the entity and no "
-                "reassurance. The last beat is the single most unsettling image or fact.")
+BEATS_ENDING = ("Reserve the last third for escalation to a CLIMAX scene in which the narrator acts and something "
+                "irreversible happens to them (state exactly what is lost), then a one to three sentence sting that "
+                "makes it worse. No waking up, no calm epilogue, no police or tidy consequences, no explaining the entity.")
+
+PREMISE_NOTE = ("For horror, the 'twist' field must be the concrete climax and sting: what the narrator does in the "
+                "final scene, what it costs them, and the last specific image. A vague realisation ('they realise "
+                "they were being watched') is not enough.")
 
 HEADLINE = ("a short, plain, unsettling first-person title, 8-18 words, in the style of no-sleep forum posts. "
             "State one specific wrong detail flatly, without exclamation marks and without explaining it "
@@ -202,18 +216,20 @@ HEADLINE = ("a short, plain, unsettling first-person title, 8-18 words, in the s
 GENRE_TEXT = (
     "first-person psychological or body horror in the style of online no-sleep forums. An ordinary narrator "
     "notices one detail about their own mind, memory, identity or body that is wrong. The wrongness follows a "
-    "pattern that escalates until the narrator understands it is happening to them and cannot be stopped. "
-    "The cause is never fully explained, and the story ends on a lingering, disturbing image rather than a "
-    "resolution. Disturbing through intimate, precise detail and implication, never through gore."
+    "pattern that escalates to a climax in which the narrator acts and loses something irreversible. "
+    "The cause is never explained, and a short, disturbing final sting follows the climax. "
+    "Disturbing through intimate, precise detail and implication, never through gore."
 )
 
 RUBRIC_NOTE = """
 This story is HORROR for a no-sleep style channel. Judge it as horror, not as a drama:
 - hook: a specific, flatly stated wrong detail beats a generic scare. The horror should be intimate: it
   happens to the narrator's mind, memory, identity or body.
-- twist: score the final wrongness. A story that leaves the entity unexplained and ends on a lingering
-  image should score HIGH. Do not penalise an unresolved mystery or the absence of closure or reassurance.
-  Penalise explaining the monster, a tidy resolution, a moral, or an ending that releases the tension.
+- twist: score the climax and final sting. It needs an in-scene climax where the narrator does something
+  decisive and loses something irreversible, then a short unsettling sting. Leaving the entity unexplained
+  is fine and should not be penalised. Score LOW for an ending that is only a realisation or a description,
+  a passive narrator, waking up or "it was in my head", a time-skip epilogue, police or tidy consequences,
+  explaining the monster, a moral, or anything that releases the tension.
 - pacing: dread builds steadily; each paragraph adds a new, worse implication.
 - voice: a plain, believable narrator. Penalise melodrama, exclamations and stock phrases ('my blood ran
   cold', 'a chill ran down my spine').
@@ -225,6 +241,7 @@ This story is HORROR for a no-sleep style channel. Judge it as horror, not as a 
 """
 
 JUDGE_NOTE = """This is horror. Judge which is more frightening and unsettling when heard aloud: specific, flatly
-stated wrong details, steadily building dread, restraint, and a lingering ending. An ending that leaves the
-mystery unexplained is a strength, not a flaw. Penalise melodrama, gore, stock scare phrases, explaining
+stated wrong details, steadily building dread, restraint, and an ending that culminates: a climax scene where
+the narrator acts and loses something, then a short sting. An unexplained mystery is a strength, not a flaw;
+a passive realisation, a waking-up reset or a calm epilogue is a flaw. Penalise melodrama, gore, stock scare phrases, explaining
 the entity and tidy reassurance. Ignore differences in length."""

@@ -79,7 +79,11 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   (dread, no explained entity, lingering ending), random per-premise seeds chosen in code
   (a local 8B model copies its own recent premises otherwise), a horror rubric and judge
   note, and a continuity check that does not demand the mystery be explained. Other
-  genres still use `STORY_CRAFT`. Body horror must stay non-graphic.
+  genres still use `STORY_CRAFT`. Body horror must stay non-graphic. Horror must culminate: an in-scene
+  climax with an irreversible cost, then a 1-3 sentence sting; unresolved is fine, but no
+  waking-up reset, epilogue or passive realisation.
+- A closing viewer question is spoken as its own block after a longer pause
+  (`local_narration.speech_plan`, `VIDEO_QUESTION_PAUSE`, default 1.1 s).
 - Content safety rules live in `SAFETY_RULES` and the rubric's `policy_ok`. Don't
   weaken them.
 

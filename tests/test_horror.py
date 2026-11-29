@@ -52,7 +52,7 @@ class PromptTests(unittest.TestCase):
 
     def test_beats_ending_differs(self):
         premise = {"premise": "p", "twist": "t"}
-        self.assertIn("no explanation of the entity", self.capture(se.plan_beats, "horror", premise, 400))
+        self.assertIn("CLIMAX scene", self.capture(se.plan_beats, "horror", premise, 400))
         self.assertIn("reveal, its explanation", self.capture(se.plan_beats, "aita", premise, 400))
 
     def test_continuity_does_not_demand_horror_explain_itself(self):

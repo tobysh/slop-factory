@@ -238,22 +238,20 @@ def edge_synth(text: str, out: Path, voice: str, rate: str):
     pause = float(os.environ.get("VIDEO_PARAGRAPH_PAUSE", "0.18"))
     if not math.isfinite(pause) or not 0 <= pause <= 2:
         raise ValueError("VIDEO_PARAGRAPH_PAUSE must be between 0 and 2 seconds")
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-    if pause == 0:
-        paragraphs = [text]
+    plan = local_tts.speech_plan(text, pause, merge=False) if pause else [(text, 0.0)]
     marks, frames_so_far = [], 0
     sample_rate = 24000
-    silence = b"\0\0" * round(sample_rate * pause)
     with tempfile.TemporaryDirectory(prefix="story_voice_") as tmp:
         with wave.open(str(out), "wb") as assembled:
             assembled.setparams((1, 2, sample_rate, 0, "NONE", "not compressed"))
-            for i, paragraph in enumerate(paragraphs):
+            for i, (paragraph, gap) in enumerate(plan):
                 mp3 = Path(tmp) / "part.mp3"
                 pcm = Path(tmp) / "part.wav"
                 part_marks = _edge_synth_chunk(paragraph, mp3, voice, rate)
                 sh(["ffmpeg", "-y", "-v", "error", "-i", str(mp3), "-ac", "1",
                     "-ar", str(sample_rate), "-c:a", "pcm_s16le", str(pcm)])
-                if i:
+                if i and gap:
+                    silence = b"\0\0" * round(sample_rate * gap)
                     assembled.writeframes(silence)
                     frames_so_far += len(silence) // 2
                 offset = frames_so_far / sample_rate

@@ -31,6 +31,31 @@ def ready():
     return MODEL_PATH.is_file() and VOICES_PATH.is_file()
 
 
+QUESTION_PAUSE = float(os.environ.get('VIDEO_QUESTION_PAUSE', '1.1'))  # seconds of silence before the closing question
+_QUESTION_END = re.compile(r'\?["\u201d\')\s]*$')
+
+
+def closing_question(text):
+    """Split a short viewer question off the end of a story: (story, question), or (text, None).
+    It is spoken after a pause so it does not sound like the last line of the story."""
+    paragraphs = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
+    if len(paragraphs) >= 2 and _QUESTION_END.search(paragraphs[-1]) and len(paragraphs[-1].split()) <= 30:
+        return '\n\n'.join(paragraphs[:-1]), paragraphs[-1]
+    return text, None
+
+
+def speech_plan(text, pause=0.12, question_pause=None, merge=True):
+    """[(text, silence_before_seconds)]. merge=True groups short paragraphs into speech blocks (Kokoro);
+    merge=False keeps every paragraph separate (Edge). The closing question gets its own, longer pause."""
+    question_pause = QUESTION_PAUSE if question_pause is None else question_pause
+    body, question = closing_question(text)
+    parts = list(speech_blocks(body)) if merge else [p.strip() for p in re.split(r'\n\s*\n', body) if p.strip()]
+    plan = [(part, pause if i else 0.0) for i, part in enumerate(parts)]
+    if question:
+        plan.append((question, max(pause, question_pause)))
+    return plan
+
+
 def speech_blocks(text):
     """Keep short dialogue turns together so the model retains conversational context."""
     pending = []
@@ -99,13 +124,13 @@ def synthesize(text, out, voice='bm_george', rate='-5%', pause=0.12, cleanup=Tru
             _engine = NarrationKokoro(str(MODEL_PATH), str(VOICES_PATH))
         with wave.open(str(out), 'wb') as wav:
             wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
-            for i, block in enumerate(speech_blocks(text)):
+            for block, silence in speech_plan(text, pause):
                 audio, sr = _engine.create(block, voice=voice, speed=speed,
                                            lang='en-gb' if voice.startswith('b') else 'en-us')
                 if sr != 24000:
                     raise RuntimeError(f'Unexpected Kokoro sample rate: {sr}')
-                if i:
-                    wav.writeframes(b'\0\0' * round(sr * pause))
+                if silence:
+                    wav.writeframes(b'\0\0' * round(sr * silence))
                 # Preserve headroom if a voice produces an unusually loud block.
                 peak = float(np.max(np.abs(audio))) if audio.size else 0.0
                 if peak > 0.98:
