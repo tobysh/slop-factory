@@ -6,6 +6,9 @@ possible **without losing monetisation eligibility**. Read `agents.md` too.
 
 ## Commits
 
+- Never add yourself, Claude, Codex, or any other AI assistant as a commit author
+  or co-author. Do not add AI attribution or `Co-Authored-By` trailers to commit messages.
+
 - Always commit as `Toby <tobysh08@gmail.com>`. The local git config has a different
   address, so pass it per command:
   `git -c user.name=Toby -c user.email=tobysh08@gmail.com commit ...`
