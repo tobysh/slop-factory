@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily story video pipeline
+
+[Timer]
+OnCalendar=*-*-* 17:00
+Persistent=true
+RandomizedDelaySec=20min
+
+[Install]
+WantedBy=timers.target

@@ -38,6 +38,7 @@ Claude, Ollama or Edge TTS, and never write to the real `stories.db`.
 | `local_story.py` | Loopback-only Ollama client (refuses remote and cloud models). |
 | `local_narration.py` | Kokoro ONNX TTS wrapper. |
 | `readiness.py` | Read-only setup checks shown in the UI. |
+| `publisher.py` | Review queue (`uploads` table) and stdlib YouTube resumable upload with OAuth. Default is private uploads with review required; `SetupError` never uses up a video's attempts. |
 | `launcher.py` | Starts and stops a project-owned Ollama, then the web UI. |
 
 ## Configuration

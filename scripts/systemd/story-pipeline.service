@@ -1,0 +1,12 @@
+# Copy both files to ~/.config/systemd/user/, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now story-pipeline.timer
+# Edit WorkingDirectory/ExecStart if the project lives somewhere else.
+[Unit]
+Description=Write, render and upload story videos
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/yt-videos
+Environment=GENRES=horror COUNT=2
+ExecStart=%h/code/yt-videos/scripts/daily.sh
+TimeoutStartSec=4h

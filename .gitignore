@@ -9,3 +9,4 @@ models/
 # Live SQLite story library (and its WAL/shared-memory files)
 stories.db
 stories.db-*
+secrets/

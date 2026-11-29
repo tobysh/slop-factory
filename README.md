@@ -111,6 +111,48 @@ drafts are eventually dropped. Failed attempts and feedback remain in the
 database for review. Repairs still send the draft as input and require another
 scoring pass, so token savings depend on the response and backend.
 
+## Publishing
+
+Rendered videos go through a queue: `rendered -> review -> approved -> uploaded`.
+Only YouTube is automated. TikTok's posting API needs an audited app (unaudited apps can
+only post privately) and Instagram Reels need a Business account and a Facebook app, so
+for those use the finished `videos/NNNNN.mp4` and its `.json` (title, description, tags).
+
+**One-time setup (about ten minutes)**
+
+1. In the Google Cloud console create a project, enable **YouTube Data API v3**, and create an
+   **OAuth client ID** of type *Desktop app*. On the consent screen add your own Google account
+   as a test user.
+2. Download the client JSON and save it as `secrets/youtube_client.json`.
+3. Run `.venv/bin/python publisher.py auth youtube` and sign in with the account that owns the
+   channel. A refresh token is saved to `secrets/youtube_token.json` (both files are gitignored).
+
+**Everyday use**
+
+```sh
+.venv/bin/python publisher.py queue        # add newly rendered videos
+.venv/bin/python publisher.py list         # see the queue
+.venv/bin/python publisher.py approve 201 202   # or --all; `skip 195` to never upload one
+.venv/bin/python publisher.py run          # upload approved videos that are due (--dry-run to preview)
+```
+
+`scripts/daily.sh` does the whole pass (write, render, queue, upload), and
+`scripts/systemd/` has a user timer that runs it daily; see the comments in the service file.
+
+Settings, under `publish` in `config.json`:
+`require_review` (default `true`: nothing uploads until you approve it), `max_per_day`
+(default 3; YouTube's default quota allows about six uploads a day),
+`youtube.privacy` (`private`, `unlisted` or `public`; default `private`) and `youtube.category`.
+
+Things to know:
+- **Google forces uploads from new, unaudited API projects to private**, whatever privacy you
+  ask for. Until you pass Google's API audit, open YouTube Studio and make good ones public yourself.
+- Uploads are marked as **AI-generated / synthetic media** using the flag set at render time.
+- Turning `require_review` off means every rendered story goes out without a check. Mass-produced
+  AI content is what YouTube's inauthentic-content policy targets, so keep a human in the loop.
+- A failed upload is retried up to three times; approving it again resets that. Running out of
+  quota stops the run and leaves videos queued.
+
 ## Activity and logs
 
 The Generate screen separates batch controls from live activity. Healthy setup
