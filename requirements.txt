@@ -1,0 +1,10 @@
+# Core runtime dependencies, pinned to the versions tested in .venv.
+# sentence-transformers, faster-whisper, pillow and edge-tts are optional but
+# recommended: they enable similarity checks, word timing, post cards and the
+# Edge narration voice. Kokoro narration is in requirements-tts.txt.
+anthropic==2.14.0
+numpy==2.5.5
+sentence-transformers==6.3.0
+edge-tts==7.4.1
+faster-whisper==1.2.1
+pillow==13.0.0

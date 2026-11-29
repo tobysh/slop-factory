@@ -22,6 +22,32 @@ Settings refreshes the panel automatically. These are setup checks, not a full
 generation or render test. API credentials, cloud voices, and downloaded models
 are not exercised. Use the narration preview to test your selected voice.
 
+## Setup
+
+Create the project virtual environment and install the core dependencies:
+
+```sh
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Optional: install the Kokoro narration extras and download its model files:
+
+```sh
+.venv/bin/pip install -r requirements-tts.txt
+.venv/bin/python scripts/setup_kokoro.py
+```
+
+Rendering needs `ffmpeg` on your path. Install it with your system package
+manager, for example `sudo apt install ffmpeg` on Debian or Ubuntu, or
+`sudo pacman -S ffmpeg` on Arch.
+
+Run the offline tests with:
+
+```sh
+.venv/bin/python -m unittest discover -s tests
+```
+
 ## Permanent settings
 
 Edit `config.json` in this project and restart the application. The web UI's
@@ -45,6 +71,7 @@ line flags override their defaults. For example, `STORY_WORKERS=1` takes priorit
 over `workers` in the file. Keep API keys in the environment, outside config.json.
 UI changes take effect immediately and are saved for later launches. Saving
 settings preserves other entries such as `minutes`.
+Settings cannot be saved while a job is running. Stop the job or wait for it to finish first.
 
 Removing config.json restores built-in defaults. Malformed JSON reports an error
 at startup rather than silently ignoring your settings.

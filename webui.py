@@ -278,6 +278,13 @@ def settings():
     }
 
 
+def ensure_idle():
+    # apply_settings() rebinds story_engine globals that a running pipeline reads.
+    with JOB_LOCK:
+        if JOB["running"]:
+            raise ValueError("Settings cannot be changed while a job is running. Stop the job or wait for it to finish.")
+
+
 def apply_settings(d):
     if isinstance(d.get("local"), dict):
         config = d["local"]
@@ -486,6 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                 safe_sample_path(d["name"]).unlink(missing_ok=True)
                 return self._json({"ok": True})
             if path == "/api/settings":
+                ensure_idle()
                 apply_settings(d)
                 keys = ("backend", "local", "narration", "pass_mean", "premise_sim",
                         "samples_per_prompt", "workers", "models", "pairwise_rounds",
