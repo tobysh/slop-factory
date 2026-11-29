@@ -1,0 +1,33 @@
+{
+  "backend": "hybrid",
+  "local": {
+    "url": "http://127.0.0.1:11434",
+    "model": "qwen3:8b",
+    "context": 16384
+  },
+  "workers": 1,
+  "minutes": 2.7,
+  "ask_style": "multi",
+  "pass_mean": 7.0,
+  "premise_sim": 0.78,
+  "samples_per_prompt": 2,
+  "pairwise_rounds": 2,
+  "pairwise_min_wins": 1,
+  "continuity": true,
+  "engagement": true,
+  "comment_bait": true,
+  "models": {
+    "premises": "claude-sonnet-5-5",
+    "beats": "claude-sonnet-5-5",
+    "write": "claude-sonnet-5-5",
+    "continuity": "claude-sonnet-5-5",
+    "score": "claude-sonnet-5-5",
+    "compare": "claude-sonnet-5-5"
+  },
+  "narration": {
+    "local_voice": "am_michael",
+    "edge_voice": "en-GB-RyanNeural",
+    "rate": "+10%",
+    "backend": "kokoro"
+  }
+}

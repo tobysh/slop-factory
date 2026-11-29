@@ -1,0 +1,1 @@
+these will be short form videos, 9:16 aspect ratio or whatevers best for instagram reels, tiktok and youtube shorts, the aim is to be as automated as possible while still retaining monitisation. this is intended to make money as a side hustle. for all commits commit under tobysh08@gmail.com, Toby

@@ -1,0 +1,2 @@
+# Optional free local narration backend. Model assets: python scripts/setup_kokoro.py
+kokoro-onnx==0.4.7

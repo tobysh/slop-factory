@@ -1,0 +1,11 @@
+out/
+footage/
+.venv/
+__pycache__/
+samples/
+videos/
+.env
+models/
+# Live SQLite story library (and its WAL/shared-memory files)
+stories.db
+stories.db-*
