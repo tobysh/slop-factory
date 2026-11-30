@@ -14,7 +14,9 @@ It listens on 127.0.0.1 only, with no login. Do not expose it to the internet.
 import argparse
 import contextlib
 import io
+import itertools
 import json
+import math
 import time
 from datetime import datetime
 from collections import Counter
@@ -32,22 +34,35 @@ from urllib.parse import parse_qs, urlparse
 import admin
 import app_config
 import naming
+import publisher
 import readiness
 import story_engine as se
 import video_stage as vs
 
 # ----------------------------------------------------------------- job state
 class LogBuf(io.TextIOBase):
+    """Captured job output: raw lines, parsed activity events, and an optional per-job log file.
+
+    `generation` changes on every reset, so a page that polls with `snapshot()` can ask only for what is new
+    and knows to start over when a new job (or a restarted server) has replaced the log."""
+
     def __init__(self):
         self.lines, self._partial, self.lock = [], "", threading.Lock()
         self.events, self.counts, self.sequence = [], Counter(), 0
+        self.generation, self.total_lines, self.file = int(time.time() * 1000), 0, None
 
     def write(self, text):
         with self.lock:
+            if self.file is not None:
+                try:
+                    self.file.write(text)
+                except (OSError, ValueError):  # disk full or closed: keep the in-memory log going
+                    self.file = None
             self._partial += text
             while "\n" in self._partial:
                 line, self._partial = self._partial.split("\n", 1)
                 self.lines.append(line)
+                self.total_lines += 1
                 if line.strip():
                     self.sequence += 1
                     event = log_events.parse_line(line)
@@ -62,37 +77,98 @@ class LogBuf(io.TextIOBase):
                 self.events = self.events[-2000:]
         return len(text)
 
-    def reset(self):
+    def _close_file(self):
+        if self.file is not None:
+            with contextlib.suppress(OSError, ValueError):
+                self.file.close()
+            self.file = None
+
+    def reset(self, file=None):
         with self.lock:
+            self._close_file()
             self.lines, self._partial = [], ""
             self.events, self.counts, self.sequence = [], Counter(), 0
+            self.generation += 1
+            self.total_lines, self.file = 0, file
+
+    def close_file(self):
+        with self.lock:
+            self._close_file()
 
     def tail(self, n=400):
         with self.lock:
             return list(self.lines[-n:])
 
-
     def activity(self):
         with self.lock:
             return {"events": list(self.events[-400:]), "counts": dict(self.counts)}
 
+    def snapshot(self, generation=None, after=0, seen=0, limit=400):
+        """What a polling page is missing: events after id `after` and raw lines after the first `seen`.
+
+        Everything recent (as activity() and tail() would give) when `generation` is not the current one."""
+        with self.lock:
+            full = generation != self.generation
+            if full:
+                after, seen = 0, 0
+            new = min(max(0, self.total_lines - seen), limit, len(self.lines))
+            return {"generation": self.generation, "full": full, "line_total": self.total_lines,
+                    "events": [e for e in self.events[-limit:] if e["id"] > after],
+                    "counts": dict(self.counts), "lines": self.lines[-new:] if new else []}
+
 
 LOG = LogBuf()
-JOB = {"running": False, "phase": "", "genre": "", "count": 0, "words": 0, "workers": 1, "made": 0, "error": ""}
+JOB = {"running": False, "phase": "", "genre": "", "count": 0, "words": 0, "workers": 1, "made": 0, "error": "",
+       "id": 0, "kind": "", "label": "", "log_file": ""}
 JOB_LOCK = threading.Lock()
+QUEUE = []          # job specs waiting to run, oldest first (guarded by JOB_LOCK)
+QUEUE_MAX = 20
+JOB_IDS = itertools.count(1)
+JOB_THREAD = {"thread": None}
+LOG_DIR = Path(os.environ.get("JOB_LOG_DIR", "logs"))
+LOG_KEEP = 30       # newest per-job log files kept in LOG_DIR
+LOG_NAME_RE = re.compile(r"^job-\d{8}-\d{6}-\d+-[a-z]+\.log$")
 
 
-def job_main(genre, count, words, workers, render, fmt, ask_style=None):
-    """Write stories (count > 0), then optionally render videos for every story that has none yet."""
+def job_label(spec):
+    if spec["kind"] == "publish":
+        return "Upload approved videos" + (" (dry run)" if spec.get("dry_run") else "")
+    if spec["kind"] == "render":
+        return f"Render missing videos ({spec.get('fmt', 'vertical')})"
+    return f"{spec['count']} {spec['genre']} " + ("story" if spec["count"] == 1 else "stories") + (
+        " + videos" if spec.get("render") else "")
+
+
+def run_publish(spec):
+    cfg = publisher.settings()
+    con = publisher.open_db()
+    try:
+        # "[ok] ..." lines mean an approved story to the activity feed (log_events), so uploads are logged untagged.
+        publisher.run_queue(con, publisher.upload_youtube, cfg, video_dir=vs.VIDEO_DIR, dry_run=bool(spec.get("dry_run")),
+                            log=lambda msg: print(msg.replace("[ok] ", "", 1) if msg.startswith("[ok] ") else msg))
+    finally:
+        con.close()
+
+
+def job_main(spec):
+    """Run one job: write stories, render videos for every story that has none yet, or upload approved videos.
+
+    When it ends, the next queued job (if any) starts."""
     with contextlib.redirect_stdout(LOG), contextlib.redirect_stderr(LOG):
+        print(f"--- {spec.get('label') or job_label(spec)} ---")
         try:
-            if count:
-                JOB["phase"] = "stories"
-                JOB["made"] = se.run(genre, count, words, db_path=se.DB_PATH, workers=workers, ask_style=ask_style)
-            if render and not se.STOP.is_set():
-                JOB["phase"] = "videos"
-                print("\n--- rendering videos ---")
-                vs.main(["--all", "--format", fmt])
+            if spec["kind"] == "publish":
+                JOB["phase"] = "upload"
+                run_publish(spec)
+            else:
+                if spec.get("count"):
+                    JOB["phase"] = "stories"
+                    JOB["made"] = se.run(spec["genre"], spec["count"], spec["words"], db_path=se.DB_PATH,
+                                         workers=spec["workers"], ask_style=spec.get("ask_style"))
+                if spec.get("render") and not se.STOP.is_set():
+                    JOB["phase"] = "videos"
+                    print("\n--- rendering videos ---")
+                    vs.main(["--all", "--format", spec.get("fmt", "vertical")])
         except SystemExit as e:  # the video stage exits with a message when footage or ffmpeg is missing
             if e.code not in (0, None):
                 JOB["error"] = str(e.code)
@@ -104,16 +180,103 @@ def job_main(genre, count, words, workers, render, fmt, ask_style=None):
         JOB["running"] = False
         JOB["finished"] = time.time()
         JOB["phase"] = ""
+        LOG.close_file()
+        if QUEUE:
+            _launch(QUEUE.pop(0))
+
+
+def _prune_logs():
+    logs = sorted((p for p in LOG_DIR.iterdir() if LOG_NAME_RE.match(p.name) and p.is_file() and not p.is_symlink()),
+                  key=lambda p: p.name, reverse=True)
+    for old in logs[LOG_KEEP:]:
+        with contextlib.suppress(OSError):
+            old.unlink()
+
+
+def _open_log(spec):
+    """A new file in LOG_DIR for this job's output, or None if it cannot be written (the job still runs)."""
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        path = LOG_DIR / f"job-{datetime.now():%Y%m%d-%H%M%S}-{spec['id']}-{spec['kind']}.log"
+        handle = open(path, "w", encoding="utf-8", buffering=1)
+        _prune_logs()
+        return handle
+    except OSError:
+        return None
+
+
+def _launch(spec):
+    """Start `spec` now. The caller holds JOB_LOCK and has checked that nothing is running."""
+    handle = _open_log(spec)
+    LOG.reset(handle)
+    se.STOP.clear()
+    JOB.update(started=time.time(), finished=None, running=True, phase="", genre=spec.get("genre", ""),
+               count=spec.get("count", 0), words=spec.get("words", 0), workers=spec.get("workers", 1), made=0, error="",
+               id=spec["id"], kind=spec["kind"], label=spec["label"], log_file=Path(handle.name).name if handle else "")
+    thread = threading.Thread(target=job_main, args=(spec,), daemon=True)
+    JOB_THREAD["thread"] = thread
+    thread.start()
+
+
+def enqueue(spec):
+    """Start the job now, or queue it behind the running one. Returns its queue position (0 = started).
+
+    A render or upload already waiting in the queue covers a second request for the same thing."""
+    with JOB_LOCK:
+        spec = {**spec, "id": next(JOB_IDS)}
+        spec["label"] = job_label(spec)
+        if not JOB["running"]:
+            _launch(spec)
+            return 0
+        for position, waiting in enumerate(QUEUE, 1):
+            if spec["kind"] != "batch" and (waiting["kind"], waiting.get("fmt")) == (spec["kind"], spec.get("fmt")):
+                return position
+        if len(QUEUE) >= QUEUE_MAX:
+            raise ValueError(f"The queue is full ({QUEUE_MAX} jobs). Wait for some to finish, or remove a few.")
+        QUEUE.append(spec)
+        return len(QUEUE)
 
 
 def start_job(genre, count, words, workers, render=False, fmt="vertical", ask_style=None):
+    kind = "batch" if count else "render"
+    return enqueue({"kind": kind, "genre": genre, "count": count, "words": words, "workers": workers,
+                    "render": render, "fmt": fmt, "ask_style": ask_style})
+
+
+def queue_view():
     with JOB_LOCK:
-        if JOB["running"]:
-            raise ValueError("A job is already running.")
-        LOG.reset()
-        se.STOP.clear()
-        JOB.update(started=time.time(), finished=None, running=True, phase="", genre=genre, count=count, words=words, workers=workers, made=0, error="")
-        threading.Thread(target=job_main, args=(genre, count, words, workers, render, fmt, ask_style), daemon=True).start()
+        return [{"id": s["id"], "kind": s["kind"], "label": s["label"]} for s in QUEUE]
+
+
+def remove_queued(job_id):
+    with JOB_LOCK:
+        before = len(QUEUE)
+        QUEUE[:] = [s for s in QUEUE if s["id"] != job_id]
+        return len(QUEUE) < before
+
+
+def stop_all():
+    """Stop the running job and drop everything still waiting."""
+    with JOB_LOCK:
+        QUEUE.clear()
+    se.STOP.set()
+
+
+def list_logs():
+    if not LOG_DIR.is_dir():
+        return []
+    logs = sorted((p for p in LOG_DIR.iterdir() if LOG_NAME_RE.match(p.name) and p.is_file() and not p.is_symlink()),
+                  key=lambda p: p.name, reverse=True)
+    return [{"name": p.name, "bytes": p.stat().st_size} for p in logs]
+
+
+def safe_log_path(name):
+    if not LOG_NAME_RE.match(name or ""):
+        raise ValueError("Bad log name.")
+    path = LOG_DIR / name
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("That log file no longer exists.")
+    return path
 
 
 # ----------------------------------------------------------------- data helpers
@@ -167,19 +330,62 @@ def video_path(sid):
     return naming.find(vs.VIDEO_DIR, sid, ".mp4")
 
 
+WORDS = {}  # story id -> (body length, word count): saves re-reading every story body on each Library load
+
+
+def _word_counts(con, rows):
+    """rows are (id, body length). Fetches and counts only the bodies that are new or changed."""
+    stale = [sid for sid, length in rows if WORDS.get(sid, (None,))[0] != length]
+    for i in range(0, len(stale), 500):
+        chunk = stale[i:i + 500]
+        for sid, body in con.execute(f"SELECT id, body FROM stories WHERE id IN ({','.join('?' * len(chunk))})", chunk):
+            WORDS[sid] = (len(body or ""), len((body or "").split()))
+    return {sid: WORDS[sid][1] for sid, _ in rows if sid in WORDS}
+
+
 def list_stories():
+    """Every approved story, newest first. One query and one scan of the video folder, however big the library."""
     con = db()
-    rows = con.execute(
-        "SELECT id, created, genre, title, body, scores, human_rating FROM stories WHERE status='approved' ORDER BY id DESC"
-    ).fetchall()
-    con.close()
+    try:
+        rows = con.execute("SELECT id, created, genre, title, length(body), scores, human_rating FROM stories "
+                           "WHERE status='approved' ORDER BY id DESC").fetchall()
+        words = _word_counts(con, [(r[0], r[4]) for r in rows])
+    finally:
+        con.close()
+    videos = naming.index(vs.VIDEO_DIR, ".mp4")
     out = []
-    for i, created, genre, title, body, scores, rating in rows:
+    for i, created, genre, title, _, scores, rating in rows:
         sc = json.loads(scores or "{}")
-        out.append({"id": i, "created": created, "genre": genre, "title": title, "words": len(body.split()),
+        out.append({"id": i, "created": created, "genre": genre, "title": title, "words": words.get(i, 0),
                     "scores": sc, "model_mean": model_mean(sc), "human_rating": rating,
-                    "has_video": video_path(i) is not None})
+                    "has_video": i in videos})
     return out
+
+
+STORY_SORTS = ("id", "title", "genre", "words", "model_mean", "human_rating", "has_video")
+
+
+def query_stories(params):
+    """One page of the Library: optional search text, genre and video filters, and a sort column."""
+    rows = list_stories()
+    everything = len(rows)
+    text = str(params.get("q") or "").strip().lower()
+    if text:
+        rows = [r for r in rows if text in (r["title"] or "").lower() or text.lstrip("#") == str(r["id"])]
+    if params.get("genre"):
+        rows = [r for r in rows if r["genre"] == params["genre"]]
+    if params.get("video") in ("yes", "no"):
+        rows = [r for r in rows if r["has_video"] == (params["video"] == "yes")]
+    key = params.get("sort") if params.get("sort") in STORY_SORTS else "id"
+    descending = params.get("dir") != "asc"
+    known = [r for r in rows if r[key] is not None]
+    known.sort(key=lambda r: r[key].lower() if isinstance(r[key], str) else r[key], reverse=descending)
+    rows = known + [r for r in rows if r[key] is None]  # unrated or unscored stories always go last
+    per = min(200, max(10, int(params.get("per") or 50)))
+    pages = max(1, math.ceil(len(rows) / per))
+    page = min(pages, max(1, int(params.get("page") or 1)))
+    return {"rows": rows[(page - 1) * per: page * per], "total": len(rows), "everything": everything,
+            "page": page, "pages": pages, "per": per, "sort": key, "dir": "desc" if descending else "asc"}
 
 
 def get_story(sid):
@@ -188,18 +394,74 @@ def get_story(sid):
     con.close()
     if not r:
         return None
+    video = video_path(sid)
     meta = None
-    mp = naming.find(vs.VIDEO_DIR, sid, ".json")
-    if video_path(sid) and mp:
+    mp = naming.find(vs.VIDEO_DIR, sid, ".json") if video else None
+    if mp:
         try:
             meta = json.loads(mp.read_text())
         except ValueError:
             pass
     return {"id": r[0], "genre": r[1], "premise": r[2], "twist": r[3], "title": r[4], "body": r[5],
             "scores": json.loads(r[6] or "{}"), "words": len(r[5].split()), "human_rating": r[7],
-            "has_video": video_path(sid) is not None, "video_meta": meta,
-            "video_file": video_path(sid).name if video_path(sid) else None,
+            "has_video": video is not None, "video_meta": meta,
+            "video_file": video.name if video else None,
             "file_stem": naming.stem(r[0], r[1], r[4])}
+
+
+# ----------------------------------------------------------------- publishing
+PUBLISH_ACTIONS = {  # action -> (new status, statuses it may change)
+    "approve": ("approved", ("review", "skipped", "failed")),
+    "skip": ("skipped", ("review", "failed", "approved")),
+    "review": ("review", ("skipped", "failed", "approved")),
+}
+
+
+def publish_state(params=None):
+    """The upload review queue (newly rendered videos are added first), one page at a time."""
+    params = params or {}
+    cfg = publisher.settings()
+    con = publisher.open_db()
+    try:
+        publisher.sync_queue(con, cfg["require_review"], vs.VIDEO_DIR)
+        rows = con.execute("SELECT u.story_id, u.status, u.attempts, u.remote_id, u.error, u.queued, u.uploaded, s.title, s.genre "
+                           "FROM uploads u LEFT JOIN stories s ON s.id=u.story_id WHERE u.platform=? ORDER BY u.story_id DESC",
+                           (publisher.PLATFORM,)).fetchall()
+        recent = publisher.uploaded_recently(con, time.time())
+    finally:
+        con.close()
+    counts = Counter(r[1] for r in rows)
+    if params.get("status") in ("review", "approved", "uploaded", "failed", "skipped"):
+        rows = [r for r in rows if r[1] == params["status"]]
+    per = 50
+    pages = max(1, math.ceil(len(rows) / per))
+    page = min(pages, max(1, int(params.get("page") or 1)))
+    videos = naming.index(vs.VIDEO_DIR, ".mp4")
+    return {"rows": [{"id": sid, "status": status, "attempts": attempts, "remote_id": remote, "error": error,
+                      "queued": queued, "uploaded": uploaded, "title": title or "(story deleted)", "genre": genre or "",
+                      "has_video": sid in videos}
+                     for sid, status, attempts, remote, error, queued, uploaded, title, genre
+                     in rows[(page - 1) * per: page * per]],
+            "counts": dict(counts), "total": len(rows), "page": page, "pages": pages,
+            "uploaded_24h": recent, "max_per_day": cfg["max_per_day"], "require_review": cfg["require_review"],
+            "privacy": cfg["youtube"]["privacy"], "max_attempts": publisher.MAX_ATTEMPTS,
+            "signed_in": publisher.TOKEN_FILE.is_file(), "has_client": publisher.CLIENT_FILE.is_file()}
+
+
+def publish_set(ids, action):
+    if action not in PUBLISH_ACTIONS:
+        raise ValueError("Unknown action.")
+    status, only = PUBLISH_ACTIONS[action]
+    con = publisher.open_db()
+    try:
+        if ids == "waiting":
+            ids = [r[0] for r in con.execute("SELECT story_id FROM uploads WHERE platform=? AND status='review'",
+                                             (publisher.PLATFORM,))]
+        if not isinstance(ids, list) or not all(isinstance(i, int) for i in ids):
+            raise ValueError("Choose which videos to change.")
+        return publisher.set_status(con, ids, status, only)
+    finally:
+        con.close()
 
 
 def delete_story(sid):
@@ -258,7 +520,7 @@ def settings():
         "local": {"url": se.LOCAL_URL, "model": se.LOCAL_MODEL, "context": se.LOCAL_CONTEXT},
         "narration": dict(vs.NARRATION),
         "local_voices": dict(vs.local_tts.VOICES),
-        "kokoro_ready": vs.local_tts.ready(),
+        "kokoro_ready": probes()["kokoro_ready"],
         "pass_mean": se.PASS_MEAN,
         "premise_sim": se.PREMISE_SIM_MAX,
         "samples_per_prompt": se.SAMPLES_PER_PROMPT,
@@ -273,10 +535,27 @@ def settings():
         "engagement": se.ENGAGEMENT,
         "comment_bait": se.COMMENT_BAIT,
         "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
-        "has_claude_cli": bool(shutil.which("claude")),
-        "has_ffmpeg": bool(shutil.which("ffmpeg")),
-        "footage_files": len(vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT)),
+        "has_claude_cli": probes()["has_claude_cli"],
+        "has_ffmpeg": probes()["has_ffmpeg"],
+        "footage_files": probes()["footage_files"],
     }
+
+
+PROBES = {"at": None, "value": None}
+PROBE_SECONDS = 10
+
+
+def probes():
+    """Tool and folder checks for settings(). The status poll runs every 1.5 s, so they are cached briefly."""
+    now = time.monotonic()
+    if PROBES["value"] is None or now - PROBES["at"] > PROBE_SECONDS:
+        PROBES.update(at=now, value={
+            "kokoro_ready": vs.local_tts.ready(),
+            "has_claude_cli": bool(shutil.which("claude")),
+            "has_ffmpeg": bool(shutil.which("ffmpeg")),
+            "footage_files": len(vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT)),
+        })
+    return PROBES["value"]
 
 
 def ensure_idle():
@@ -398,20 +677,33 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/":
                 return self._send(200, PAGE, "text/html")
             if u.path == "/api/log.txt":
+                if q.get("name"):  # a saved per-job log
+                    path = safe_log_path(q["name"])
+                    return self._send(200, path.read_bytes(), "text/plain",
+                                      {"Content-Disposition": f'attachment; filename="{path.name}"'})
                 return self._send(200, "\n".join(LOG.tail(2000)), "text/plain",
                                   {"Content-Disposition": 'attachment; filename="story-engine.log"'})
+            if u.path == "/api/logs":
+                return self._json({"logs": list_logs(), "folder": str(LOG_DIR)})
             if u.path == "/api/readiness":
                 return self._json(readiness.check(se, vs))
             if u.path == "/api/status":
-                return self._json({"job": JOB, "log": LOG.tail(), "settings": settings(), "genres": list(se.GENRES),
-                                   "wpm": se.WPM, "activity": LOG.activity()})
+                # The page sends what it already has (gen, after, lines) and gets only what is new.
+                gen = int(q["gen"]) if q.get("gen", "").isdigit() else None
+                snap = LOG.snapshot(gen, int(q.get("after") or 0), int(q.get("lines") or 0))
+                with JOB_LOCK:
+                    job = dict(JOB)
+                return self._json({"job": job, "queue": queue_view(), "log": snap.pop("lines"), "settings": settings(),
+                                   "genres": list(se.GENRES), "wpm": se.WPM, "activity": snap})
             if u.path == "/api/admin/inventory":
                 return self._json({"inventory": admin.inventory(admin.Locations()), "running": JOB["running"],
                                    "confirm": admin.CONFIRM_WORD})
             if u.path == "/api/calibration":
                 return self._json(calibration())
             if u.path == "/api/stories":
-                return self._json(list_stories())
+                return self._json(query_stories(q))
+            if u.path == "/api/publish":
+                return self._json(publish_state(q))
             if u.path == "/api/story":
                 s = get_story(int(q["id"]))
                 return self._json(s) if s else self._json({"error": "Not found"}, 404)
@@ -470,9 +762,9 @@ class Handler(BaseHTTPRequestHandler):
                 words = min(se.MAX_WORDS, max(60, words))
                 workers = min(8, max(1, int(d.get("workers") or se.WORKERS)))
                 fmt = d.get("format") if d.get("format") in vs.FORMATS else "vertical"
-                start_job(genre, count, words, workers, render=bool(d.get("render")), fmt=fmt,
-                          ask_style=d.get("ask_style") if d.get("ask_style") in se.ASK_STYLES else None)
-                return self._json({"ok": True})
+                position = start_job(genre, count, words, workers, render=bool(d.get("render")), fmt=fmt,
+                                     ask_style=d.get("ask_style") if d.get("ask_style") in se.ASK_STYLES else None)
+                return self._json({"ok": True, "queued": position})
             if path == "/api/story/import":
                 title, body = str(d.get("title") or "").strip(), str(d.get("body") or "")
                 if not title:  # allow pasting a whole file: headline on line one
@@ -480,22 +772,30 @@ class Handler(BaseHTTPRequestHandler):
                 sid, warn = se.import_story(d.get("genre", ""), title, body)
                 if d.get("render"):
                     try:
-                        start_job("", 0, 0, 1, render=True,
-                                  fmt=d.get("format") if d.get("format") in vs.FORMATS else "vertical")
-                    except ValueError:  # a job is running: the story is saved, render it afterwards
-                        warn.append("A job is already running, so press 'Render missing videos only' when it ends.")
+                        if start_job("", 0, 0, 1, render=True,
+                                     fmt=d.get("format") if d.get("format") in vs.FORMATS else "vertical"):
+                            warn.append("A job is already running, so the video will render when the queue reaches it.")
+                    except ValueError as e:  # the queue is full: the story is saved, render it afterwards
+                        warn.append(f"{e} The story is saved: press 'Render missing videos' later.")
                 return self._json({"ok": True, "id": sid, "warnings": warn})
             if path == "/api/render":
                 fmt = d.get("format") if d.get("format") in vs.FORMATS else "vertical"
-                start_job("", 0, 0, 1, render=True, fmt=fmt)
-                return self._json({"ok": True})
+                return self._json({"ok": True, "queued": start_job("", 0, 0, 1, render=True, fmt=fmt)})
             if path == "/api/story/rating":
                 set_rating(int(d["id"]), d.get("rating"))
                 return self._json({"ok": True, "calibration": calibration()})
             if path == "/api/stop":
-                se.STOP.set()
+                stop_all()
                 return self._json({"ok": True})
+            if path == "/api/queue/remove":
+                return self._json({"ok": remove_queued(int(d["id"])), "queue": queue_view()})
+            if path == "/api/publish/set":
+                ids = d.get("ids")
+                return self._json({"ok": True, "changed": publish_set(ids if ids == "waiting" else list(ids or []), d.get("action"))})
+            if path == "/api/publish/run":
+                return self._json({"ok": True, "queued": enqueue({"kind": "publish", "dry_run": bool(d.get("dry_run"))})})
             if path == "/api/story/delete":
+                ensure_not_running("Deleting a story")  # the job may be rendering or uploading it
                 delete_story(int(d["id"]))
                 return self._json({"ok": True})
             if path == "/api/sample":
@@ -560,6 +860,8 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
 #log{max-height:520px;min-height:180px;overflow:auto;scrollbar-gutter:stable}.log-empty{padding:54px 0;color:var(--dim);font-size:13px}.log-entry{display:grid;grid-template-columns:64px 86px minmax(0,1fr);gap:12px;padding:16px 0;border-bottom:1px solid #252a30;font-size:13px}.log-entry time{font:11px/1.8 ui-monospace,monospace;color:#78828d}.log-entry .event-badge{font-size:10px;text-transform:uppercase;letter-spacing:.5px;font-weight:500;padding-top:2px;color:var(--dim)}.log-entry.success .event-badge{color:var(--ok)}.log-entry.retry .event-badge,.log-entry.warning .event-badge,.log-entry.repair .event-badge{color:#c3aa78}.log-entry.error .event-badge,.log-entry.dropped .event-badge{color:var(--bad)}.log-entry .event-title{overflow-wrap:anywhere;line-height:1.6}.log-entry details{margin-top:6px;color:var(--dim)}.log-entry summary{cursor:pointer;color:#a8b6c5;font-size:12px}.log-entry pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.7;margin:8px 0 0}.raw-log{margin-top:18px;font-size:12px;color:var(--dim)}.raw-log summary{cursor:pointer}.raw-log pre{max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.7 ui-monospace,monospace}
 .section-heading{border-top:1px solid var(--line);margin-top:28px;padding-top:22px}input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--acc);outline-offset:3px}button.btn:hover:not(:disabled){filter:brightness(1.15)}table{display:block;overflow:auto}td:nth-child(2){min-width:220px}input[type=checkbox]{accent-color:var(--acc)}
 @media(max-width:950px){.generate-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:620px){header{padding:16px 20px;height:auto;gap:14px;flex-wrap:wrap}nav{width:100%;gap:24px;height:36px}nav button{padding:4px 0}main{padding:20px}.page-title{margin:24px 0}h2{font-size:25px}.generate-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.generate-grid+.gap label{width:100%}.metrics{gap:12px 22px}.metrics>div:last-child{margin-left:0}#ready-checks{grid-template-columns:1fr}.log-entry{grid-template-columns:58px minmax(0,1fr);gap:6px;padding:12px 0}.log-entry .event-badge{grid-column:2;grid-row:1}.log-entry .event-content{grid-column:1/-1}.log-filters{gap:16px}.log-tools{padding-bottom:8px}.activity-heading{align-items:start}}
+th.sort{cursor:pointer;user-select:none;white-space:nowrap}th.sort:hover{color:var(--text)}.queue-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}.btn.small{padding:4px 10px;font-size:12px}.pager{align-items:center}.pager span{align-self:center}.pub-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}.status-failed{color:var(--bad)}.status-uploaded{color:var(--ok)}
+@media(max-width:620px){nav{overflow-x:auto;scrollbar-width:none}nav button{flex:0 0 auto}}
 @media(prefers-reduced-motion:reduce){.bar.busy i{animation:none}.bar i{transition:none}}
 </style></head><body>
 <header><h1>Story Engine</h1><nav id="nav"></nav></header>
@@ -581,16 +883,18 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
   <div><label>Video format</label><select id="fmt"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Horizontal · 16:9</option></select></div>
  </div>
  <div class="gap"><label style="align-self:center;margin:0;display:flex;gap:6px;align-items:center;color:var(--text)"><input id="render" type="checkbox" checked style="width:auto"> Render videos afterwards</label>
-  <button class="btn" id="go">Generate</button><button class="btn sec" id="renderonly">Render missing videos</button><button class="btn bad hidden" id="stop">Stop</button></div>
+  <button class="btn" id="go">Generate</button><button class="btn sec" id="renderonly">Render missing videos</button><button class="btn bad hidden" id="stop" title="Stops the running job and clears the queue">Stop</button></div>
  <div class="dim" id="wordhint" style="margin-top:8px"></div>
  <div id="warn" class="warn" style="margin-top:8px"></div>
+ <div id="queue-box" class="hidden" style="margin-top:14px"><strong style="font-size:13px">Up next</strong> <span class="dim" style="font-size:13px">Queued jobs start in order when the current one ends.</span><div id="queue-list" aria-live="polite"></div></div>
  </div>
  <div class="card activity-card"><div class="activity-heading"><div><span class="eyebrow">ACTIVITY</span><h3 id="job-title">Ready when you are</h3><div class="dim" id="job-detail">Your batch progress will appear here.</div></div><span class="pill" id="job-state" role="status">Idle</span></div>
  <div class="metrics"><div><strong id="metric-approved">0</strong><span>Stories approved</span></div><div><strong id="metric-retries">0</strong><span>Drafts needing work</span></div><div><strong id="metric-dropped">0</strong><span>Premises dropped</span></div><div><strong id="metric-time">—</strong><span>Elapsed</span></div></div>
  <div class="bar" role="progressbar" aria-label="Stories approved" aria-valuemin="0" aria-valuemax="100" id="progress"><i id="prog"></i></div>
  <div class="log-tools"><div class="log-filters" role="group" aria-label="Activity filter"><button class="on" data-filter="activity">Activity</button><button data-filter="issues">Needs attention</button><button data-filter="all">All details</button></div><div class="gap"><label class="inline-check"><input type="checkbox" id="log-follow" checked> Follow latest</label><button class="btn sec small" id="log-download">Save log</button></div></div>
  <div id="log" aria-label="Batch activity"><div class="log-empty">No activity yet. Start a batch to follow its progress.</div></div>
- <details class="raw-log"><summary>Raw console output</summary><pre id="raw-log"></pre></details></div>
+ <details class="raw-log"><summary>Raw console output</summary><pre id="raw-log"></pre></details>
+ <details class="raw-log" id="past-logs"><summary>Saved job logs</summary><div class="dim" id="logs-folder" style="font-size:13px"></div><div id="logs-list"></div></details></div>
 </section>
 <section id="tab-library" class="hidden"><div class="page-title"><span class="eyebrow">LIBRARY</span><h2>Library</h2><p class="dim">Review finished stories, preview videos, and add your own scripts.</p></div>
  <div class="card"><strong>Add your own story</strong>
@@ -600,8 +904,13 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
   <div class="gap"><input id="ifile" type="file" accept=".txt,text/plain" style="max-width:260px"><span class="dim" id="iwords" style="align-self:center"></span></div>
   <div class="gap"><button class="btn" id="iadd">Add and render video</button><button class="btn sec" id="iaddonly">Add only</button><span id="imsg" class="dim" style="align-self:center"></span></div></div>
  <div class="card dim" id="cal"></div>
- <div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Genre</th><th>Words</th><th>Model score</th><th>Your rating</th><th>Video</th></tr></thead><tbody id="stories"></tbody></table>
- <div id="nostories" class="dim hidden" style="padding:12px 0">No approved stories yet.</div></div>
+ <div class="card"><div class="row" style="margin-bottom:14px">
+  <div><label for="lq">Search</label><input id="lq" type="search" placeholder="Title or #id" autocomplete="off"></div>
+  <div style="flex:0 0 170px"><label for="lgenre">Genre</label><select id="lgenre"><option value="">All genres</option></select></div>
+  <div style="flex:0 0 170px"><label for="lvideo">Video</label><select id="lvideo"><option value="">Any</option><option value="yes">Has a video</option><option value="no">No video yet</option></select></div></div>
+ <table><thead><tr id="lhead"></tr></thead><tbody id="stories"></tbody></table>
+ <div id="nostories" class="dim hidden" style="padding:12px 0">No approved stories yet.</div>
+ <div class="gap pager"><button class="btn sec small" id="lprev">Previous</button><span class="dim" id="lpage"></span><button class="btn sec small" id="lnext">Next</button></div></div>
  <div class="card hidden" id="viewer"><div class="row"><div><strong id="vtitle"></strong> <span class="pill" id="vmeta"></span></div></div>
   <div class="dim" id="vpremise" style="margin:6px 0 10px"></div>
   <div class="dim hidden" id="vbait" style="margin:-4px 0 10px"></div>
@@ -653,6 +962,14 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
  <div class="gap"><button class="btn" id="ssave">Save settings</button><span id="setmsg" class="dim" style="align-self:center"></span></div>
  <p class="dim" id="env"></p><p class="dim">Settings last until you restart the web UI. To make them permanent, edit the constants at the top of story_engine.py.</p>
 </div></section>
+<section id="tab-publish" class="hidden"><div class="page-title"><span class="eyebrow">PUBLISH</span><h2>Publish</h2><p class="dim">Review rendered videos before they go to YouTube. New videos join the queue automatically. Uploads stay private unless you change <code>publish.youtube.privacy</code> in config.json.</p></div>
+ <div class="card"><div id="pub-setup" class="warn"></div><div class="dim" id="pub-summary">Loading the queue…</div>
+  <div class="gap"><button class="btn" id="pub-run">Upload approved now</button><button class="btn sec" id="pub-dry">Dry run</button><button class="btn sec" id="pub-all">Approve all waiting</button><span class="dim" id="pub-msg" style="align-self:center" aria-live="polite"></span></div></div>
+ <div class="card"><div class="log-filters" id="pub-filters" role="group" aria-label="Queue filter" style="margin-bottom:8px"></div>
+  <table><thead><tr><th>#</th><th>Title</th><th>Status</th><th>Details</th><th></th></tr></thead><tbody id="pub-rows"></tbody></table>
+  <div id="pub-empty" class="dim hidden" style="padding:12px 0"></div>
+  <div class="gap pager"><button class="btn sec small" id="pprev">Previous</button><span class="dim" id="ppage"></span><button class="btn sec small" id="pnext">Next</button></div></div>
+</section>
 <section id="tab-admin" class="hidden"><div class="page-title"><span class="eyebrow">ADMIN</span><h2>Admin</h2><p class="dim">Delete generated data for a fresh start. A database backup is saved to <code>backups/</code> first. Footage, music, samples, models, settings and your YouTube sign-in are never touched.</p></div>
  <div class="card"><h3>Choose what to delete</h3><div id="admin-list"></div>
   <div class="gap"><button class="btn sec" id="admin-all">Select everything</button><button class="btn sec" id="admin-none">Clear</button></div>
@@ -664,11 +981,11 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
 <script>
 const $=id=>document.getElementById(id);
 const api=async(p,body)=>{const r=await fetch(p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const j=await r.json();if(j.error)throw new Error(j.error);return j};
-const tabs=['generate','library','samples','settings','admin'];let cur='generate',status=null,viewId=null,wpm=145;
+const tabs=['generate','library','publish','samples','settings','admin'];let cur='generate',status=null,viewId=null,wpm=145;
 $('nav').innerHTML=tabs.map(t=>`<button data-t="${t}">${t[0].toUpperCase()+t.slice(1)}</button>`).join('');
 $('nav').onclick=e=>{if(e.target.dataset.t)show(e.target.dataset.t)};
 function show(t){cur=t;tabs.forEach(x=>{$('tab-'+x).classList.toggle('hidden',x!==t)});[...$('nav').children].forEach(b=>b.classList.toggle('on',b.dataset.t===t));
- if(t==='library')loadStories();if(t==='samples')loadSamples();if(t==='settings')loadSettings();if(t==='admin')loadAdmin()}
+ if(t==='library')loadStories();if(t==='publish')loadPublish();if(t==='samples')loadSamples();if(t==='settings')loadSettings();if(t==='admin')loadAdmin()}
 let adminInfo=null;
 const adminNote={videos:'Videos waiting in the upload queue are removed too; uploaded ones stay on YouTube.',stories:'Also deletes the videos made from these stories.',premises:'The next batch may repeat old ideas.',history:'Without it, a story could be uploaded to YouTube a second time.'};
 function adminSelected(){return [...document.querySelectorAll('#admin-list input')].filter(i=>i.checked).map(i=>i.value)}
@@ -702,7 +1019,7 @@ $('presets').onclick=e=>{if(e.target.dataset.m){$('minutes').value=e.target.data
 $('minutes').oninput=hint;
 $('go').onclick=async()=>{try{await api('/api/start',{genre:$('genre').value,count:+$('count').value,minutes:+$('minutes').value,workers:+$('workers').value,render:$('render').checked,format:$('fmt').value,ask_style:$('askstyle').value});poll()}catch(e){alert(e.message)}};
 $('renderonly').onclick=async()=>{try{await api('/api/render',{format:$('fmt').value});poll()}catch(e){alert(e.message)}};
-$('stop').onclick=()=>api('/api/stop',{});
+$('stop').onclick=async()=>{await api('/api/stop',{});poll()};
 let logFilter='activity',logSignature='',logJob=null,eventNodes=new Map();
 function renderActivity(s){
  const log=$('log'),events=s.activity?.events||[];
@@ -729,9 +1046,15 @@ function renderActivity(s){
 document.querySelector('.log-filters').onclick=e=>{if(!e.target.dataset.filter)return;logFilter=e.target.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('on',b.dataset.filter===logFilter));if(status)renderActivity(status)};
 $('log-follow').onchange=()=>{if($('log-follow').checked)$('log').scrollTop=$('log').scrollHeight};
 $('log-download').onclick=()=>{const link=document.createElement('a');link.href='/api/log.txt';link.download='story-engine.log';link.click()};
-async function poll(){try{status=await api('/api/status')}catch(e){$('job-state').textContent='Disconnected';$('job-detail').textContent='Cannot reach the app. Reconnecting…';return}
- const s=status,j=s.job;wpm=s.wpm;
- if(!$('genre').options.length){for(const g of s.genres){$('genre').add(new Option(g,g));$('sgenre').add(new Option(g,g));$('igenre').add(new Option(g,g))}$('minutes').value=s.settings.minutes;$('askstyle').value=s.settings.ask_style;hint();$('workers').value=s.settings.workers}
+let logGen=null,logAfter=0,logSeen=0,allEvents=[],rawLines=[],wasRunning=false;
+async function poll(){try{status=await api(`/api/status?gen=${logGen??''}&after=${logAfter}&lines=${logSeen}`)}catch(e){$('job-state').textContent='Disconnected';$('job-detail').textContent='Cannot reach the app. Reconnecting…';return}
+ const s=status,j=s.job,a=s.activity;wpm=s.wpm;
+ if(a.full||a.generation!==logGen){allEvents=[];rawLines=[];logAfter=0;logGen=a.generation}
+ if(a.events.length)logAfter=a.events[a.events.length-1].id;logSeen=a.line_total;
+ allEvents=allEvents.concat(a.events).slice(-400);rawLines=rawLines.concat(s.log).slice(-400);a.events=allEvents;s.log=rawLines;
+ renderQueue(s.queue||[]);
+ if(wasRunning&&!j.running){if(cur==='library')loadStories();if(cur==='publish')loadPublish();if($('past-logs').open)loadLogs()}wasRunning=j.running;
+ if(!$('genre').options.length){for(const g of s.genres){$('genre').add(new Option(g,g));$('sgenre').add(new Option(g,g));$('igenre').add(new Option(g,g));$('lgenre').add(new Option(g,g))}$('minutes').value=s.settings.minutes;$('askstyle').value=s.settings.ask_style;hint();$('workers').value=s.settings.workers}
  renderActivity(s);
  const counts=s.activity?.counts||{},done=counts.approved||0;
  $('metric-approved').textContent=done;$('metric-retries').textContent=counts.retry||0;$('metric-dropped').textContent=counts.dropped||0;
@@ -741,16 +1064,62 @@ async function poll(){try{status=await api('/api/status')}catch(e){$('job-state'
  $('prog').style.width=percent+'%';$('progress').setAttribute('aria-valuenow',Math.round(percent));
  $('progress').classList.toggle('busy',j.running&&j.phase==='videos');
  $('job-state').textContent=j.running?'Running':j.error?'Failed':j.started?'Finished':'Idle';
- $('job-title').textContent=j.running?(j.phase==='videos'?'Rendering your videos':'Writing & reviewing stories'):j.error?'Batch needs attention':j.started?'Batch finished':'Ready when you are';
- $('job-detail').textContent=j.error|| (j.started?`${done}${j.count?' / '+j.count:''} stories approved · ${counts.videos||0} videos rendered`:'Your batch progress will appear here.');
- $('go').disabled=j.running;$('renderonly').disabled=j.running;$('stop').classList.toggle('hidden',!j.running);
+ $('job-title').textContent=j.running?(j.phase==='videos'?'Rendering your videos':j.phase==='upload'?'Uploading approved videos':'Writing & reviewing stories'):j.error?(j.kind==='publish'?'Upload needs attention':'Batch needs attention'):j.started?(j.kind==='publish'?'Upload run finished':'Batch finished'):'Ready when you are';
+ $('job-detail').textContent=j.error|| (j.kind==='publish'?j.label+' · see the Publish tab for results':j.started?`${done}${j.count?' / '+j.count:''} stories approved · ${counts.videos||0} videos rendered`:'Your batch progress will appear here.');
+ $('go').textContent=j.running?'Add to queue':'Generate';$('renderonly').textContent=j.running?'Queue a render':'Render missing videos';$('stop').classList.toggle('hidden',!j.running);
  const st=s.settings;$('warn').textContent=(st.backend==='api'&&!st.has_api_key)?'No ANTHROPIC_API_KEY found. Set it before starting the UI, or switch to the Claude Code login backend in Settings.':(['cli','hybrid'].includes(st.backend)&&!st.has_claude_cli)?'The "claude" command was not found on PATH. Install Claude Code and log in first.':
   (st.backend==='local'?'Local story mode: start Ollama and check the downloaded model in Settings. ':'')+(!st.has_ffmpeg?'ffmpeg was not found: stories will work, but videos cannot be rendered.':!st.footage_files?'No footage in the footage/ folder yet: add gameplay clips before rendering videos.':'');
 }
 setInterval(()=>{if(cur==='generate'||(status&&status.job.running))poll()},1500);
-async function loadStories(){api('/api/calibration').then(showCal);const rows=await api('/api/stories');$('nostories').classList.toggle('hidden',rows.length>0);
- $('stories').innerHTML='';for(const r of rows){const v=Object.entries(r.scores).filter(([k,x])=>typeof x==='number').map(([k,x])=>x);const avg=v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1):'-';
-  const tr=document.createElement('tr');tr.className='item';for(const x of [r.id,r.title,r.genre,r.words,avg,r.human_rating==null?'-':r.human_rating,r.has_video?'yes':'-']){const td=document.createElement('td');td.textContent=x;tr.appendChild(td)}tr.onclick=()=>view(r.id);$('stories').appendChild(tr)}}
+const lib={page:1,sort:'id',dir:'desc'};let libTicket=0,libTimer=null;
+const libCols=[['id','#'],['title','Title'],['genre','Genre'],['words','Words'],['model_mean','Model score'],['human_rating','Your rating'],['has_video','Video']];
+function libHead(){$('lhead').replaceChildren(...libCols.map(([k,l])=>{const th=document.createElement('th');th.className='sort';th.tabIndex=0;
+ th.textContent=l+(lib.sort===k?(lib.dir==='asc'?' ▲':' ▼'):'');th.setAttribute('aria-sort',lib.sort===k?(lib.dir==='asc'?'ascending':'descending'):'none');
+ th.onclick=()=>{if(lib.sort===k)lib.dir=lib.dir==='asc'?'desc':'asc';else{lib.sort=k;lib.dir=['title','genre'].includes(k)?'asc':'desc'}lib.page=1;loadStories()};
+ th.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();th.onclick()}};return th}))}
+$('lq').oninput=()=>{clearTimeout(libTimer);libTimer=setTimeout(()=>{lib.page=1;loadStories()},250)};
+$('lgenre').onchange=$('lvideo').onchange=()=>{lib.page=1;loadStories()};
+$('lprev').onclick=()=>{lib.page--;loadStories()};$('lnext').onclick=()=>{lib.page++;loadStories()};
+async function loadStories(){api('/api/calibration').then(showCal);libHead();const ticket=++libTicket;
+ const d=await api('/api/stories?'+new URLSearchParams({page:lib.page,sort:lib.sort,dir:lib.dir,q:$('lq').value,genre:$('lgenre').value,video:$('lvideo').value}));
+ if(ticket!==libTicket)return;lib.page=d.page;
+ $('nostories').textContent=d.everything?'No stories match these filters.':'No approved stories yet.';$('nostories').classList.toggle('hidden',d.rows.length>0);
+ $('stories').replaceChildren(...d.rows.map(r=>{const tr=document.createElement('tr');tr.className='item';tr.tabIndex=0;
+  for(const x of [r.id,r.title,r.genre,r.words,r.model_mean==null?'-':r.model_mean.toFixed(1),r.human_rating==null?'-':r.human_rating,r.has_video?'yes':'-']){const td=document.createElement('td');td.textContent=x;tr.appendChild(td)}
+  tr.onclick=()=>view(r.id);tr.onkeydown=e=>{if(e.key==='Enter')view(r.id)};return tr}));
+ $('lpage').textContent=`Page ${d.page} of ${d.pages} · ${d.total} ${d.total===1?'story':'stories'}`+(d.total!==d.everything?` (of ${d.everything})`:'');
+ $('lprev').disabled=d.page<=1;$('lnext').disabled=d.page>=d.pages}
+function renderQueue(q){$('queue-box').classList.toggle('hidden',!q.length);
+ $('queue-list').replaceChildren(...q.map((job,i)=>{const row=document.createElement('div');row.className='queue-row';const name=document.createElement('span');name.textContent=`${i+1}. ${job.label}`;
+  const x=document.createElement('button');x.className='btn sec small';x.textContent='Remove';x.onclick=async()=>{await api('/api/queue/remove',{id:job.id});poll()};row.append(name,x);return row}))}
+async function loadLogs(){try{const d=await api('/api/logs');$('logs-folder').textContent=d.logs.length?`The newest ${d.logs.length} job logs, kept in ${d.folder}/`:'No saved logs yet. Each job writes one when it starts.';
+ $('logs-list').replaceChildren(...d.logs.map(l=>{const a=document.createElement('a');a.href='/api/log.txt?name='+encodeURIComponent(l.name);a.download=l.name;a.textContent=`${l.name} (${Math.max(1,Math.round(l.bytes/1024))} KB)`;a.style.cssText='display:block;color:var(--acc);font-size:13px;padding:3px 0';return a}))}
+ catch(e){$('logs-folder').textContent=e.message}}
+$('past-logs').ontoggle=()=>{if($('past-logs').open)loadLogs()};
+const pub={status:'',page:1};let pubInfo=null;
+const pubLabels={review:'Waiting for review',approved:'Approved',uploaded:'Uploaded',failed:'Failed',skipped:'Skipped'};
+const pubButtons={review:[['Approve','approve'],['Skip','skip']],approved:[['Back to review','review'],['Skip','skip']],failed:[['Retry','approve'],['Skip','skip']],skipped:[['Approve','approve'],['Back to review','review']],uploaded:[]};
+async function loadPublish(){let d;try{d=await api('/api/publish?'+new URLSearchParams(pub))}catch(e){$('pub-summary').textContent='Could not load the queue: '+e.message;return}
+ pubInfo=d;pub.page=d.page;const c=d.counts;
+ $('pub-setup').textContent=!d.has_client?'YouTube is not set up yet: save your Google OAuth client as secrets/youtube_client.json (see "Publishing" in the README), then run: python publisher.py auth youtube':!d.signed_in?'Not signed in to YouTube yet. Run: python publisher.py auth youtube':'';
+ $('pub-summary').textContent=`${c.review||0} waiting for review · ${c.approved||0} approved · ${c.uploaded||0} uploaded · ${c.failed||0} failed. Uploaded in the last 24 hours: ${d.uploaded_24h} of ${d.max_per_day} allowed. Privacy: ${d.privacy}.`+(d.require_review?'':' Review is turned off, so new videos are approved automatically.');
+ $('pub-run').disabled=!d.signed_in||!c.approved;$('pub-all').disabled=!c.review;
+ $('pub-filters').replaceChildren(...[['','All'],...Object.entries(pubLabels)].map(([k,l])=>{const b=document.createElement('button');b.textContent=k?`${l} (${c[k]||0})`:'All';b.classList.toggle('on',pub.status===k);b.onclick=()=>{pub.status=k;pub.page=1;loadPublish()};return b}));
+ $('pub-empty').textContent=Object.keys(c).length?'Nothing here.':'The queue is empty. Rendered videos appear here automatically.';$('pub-empty').classList.toggle('hidden',d.rows.length>0);
+ $('pub-rows').replaceChildren(...d.rows.map(r=>{const tr=document.createElement('tr');const cell=(x,cls)=>{const td=document.createElement('td');if(x instanceof Node)td.append(x);else td.textContent=x;if(cls)td.className=cls;tr.appendChild(td);return td};
+  cell(r.id);const t=document.createElement('a');t.href='#';t.textContent=r.title;t.style.color='var(--text)';t.title='Open in the Library';t.onclick=e=>{e.preventDefault();show('library');view(r.id)};cell(t);
+  cell(pubLabels[r.status]||r.status,'status-'+r.status);
+  let info=r.error||(r.attempts?`${r.attempts} of ${d.max_attempts} tries used`:r.has_video?'':'Video file missing');
+  if(r.status==='uploaded'&&r.remote_id){info=document.createElement('a');info.href='https://youtube.com/watch?v='+encodeURIComponent(r.remote_id);info.target='_blank';info.rel='noopener';info.textContent='Open on YouTube';info.style.color='var(--acc)'}
+  cell(info,'dim');const box=document.createElement('div');box.className='pub-actions';
+  for(const [label,action] of pubButtons[r.status]||[]){const b=document.createElement('button');b.className='btn sec small';b.textContent=label;b.onclick=()=>pubSet([r.id],action);box.append(b)}
+  cell(box);return tr}));
+ $('ppage').textContent=`Page ${d.page} of ${d.pages}`;$('pprev').disabled=d.page<=1;$('pnext').disabled=d.page>=d.pages}
+async function pubSet(ids,action){try{const r=await api('/api/publish/set',{ids,action});$('pub-msg').textContent=r.changed.length?`Updated ${r.changed.length} video${r.changed.length===1?'':'s'}.`:'Nothing changed.';loadPublish()}catch(e){$('pub-msg').textContent=e.message}}
+async function pubRun(dry){if(!dry&&!confirm(`Upload the approved videos that are due to YouTube now, as ${pubInfo?pubInfo.privacy:'private'}?`))return;
+ try{const r=await api('/api/publish/run',{dry_run:dry});$('pub-msg').textContent=(r.queued?`Queued behind the running job (position ${r.queued}).`:'Started.')+' Follow it on the Generate tab.';poll()}catch(e){$('pub-msg').textContent=e.message}}
+$('pub-run').onclick=()=>pubRun(false);$('pub-dry').onclick=()=>pubRun(true);$('pub-all').onclick=()=>pubSet('waiting','approve');
+$('pprev').onclick=()=>{pub.page--;loadPublish()};$('pnext').onclick=()=>{pub.page++;loadPublish()};
 async function view(id){const s=await api('/api/story?id='+id);viewId=id;$('viewer').classList.remove('hidden');$('vtitle').textContent=s.title;$('vmeta').textContent=`#${s.id} · ${s.genre} · ${s.words} words · about ${(s.words/wpm).toFixed(1)} min`;
  $('vrate').value=s.human_rating==null?'':s.human_rating;$('vpremise').textContent=s.premise;
  const bait=(s.scores&&s.scores.comment_bait)||[];$('vbait').classList.toggle('hidden',!bait.length);$('vbait').textContent='Planted for comments: '+bait.join(' · ');$('vbody').textContent=s.body;$('vdl').href='/api/story.txt?id='+id;
@@ -764,7 +1133,7 @@ $('vrsave').onclick=async()=>{try{const v=$('vrate').value;const r=await api('/a
 function showCal(c){const rj=Object.entries(c.rejected||{}).map(([k,v])=>k.replace(/_/g,' ')+': '+v).join(', ')||'none';
  $('cal').textContent=(c.rated?`You rated ${c.rated} stories. Your average ${c.avg_human}, model average ${c.avg_model}`+(c.correlation==null?'. Rate at least 3 (with some variety) to see how well the model scores match your taste.':`. Agreement (correlation) ${c.correlation}: near 1 means the automatic scores track your taste, near 0 means they do not.`):'Rate some stories yourself (open one below) to see whether the automatic scores match your taste.')+' Rejected drafts so far: '+rj+'.'}
 $('vcopy').onclick=async()=>{await navigator.clipboard.writeText($('vbody').textContent);$('vcopy').textContent='Copied';setTimeout(()=>$('vcopy').textContent='Copy text',1200)};
-$('vdel').onclick=async()=>{if(!confirm('Delete this story? Its premise stays remembered so it will not be reused.'))return;await api('/api/story/delete',{id:viewId});$('vvid').removeAttribute('src');$('viewer').classList.add('hidden');loadStories()};
+$('vdel').onclick=async()=>{if(!confirm('Delete this story? Its premise stays remembered so it will not be reused.'))return;try{await api('/api/story/delete',{id:viewId})}catch(e){alert(e.message);return}$('vvid').removeAttribute('src');$('viewer').classList.add('hidden');loadStories()};
 async function loadSamples(){const d=await api('/api/samples');const box=$('slist');box.innerHTML='';
  for(const [g,items] of Object.entries(d)){const h=document.createElement('div');h.innerHTML=`<strong>${g}</strong> <span class="pill">${items.length}</span>`;h.style.marginTop='10px';box.appendChild(h);
   for(const it of items){const row=document.createElement('div');row.className='row';row.style.padding='4px 0';const a=document.createElement('a');a.textContent=`${it.name} (${it.words} words)`;a.href='#';a.style.color='var(--acc)';a.onclick=async e=>{e.preventDefault();const s=await api('/api/sample?name='+it.name);$('sview').classList.remove('hidden');$('sname').textContent=s.name;$('sbody').textContent=s.text};
@@ -829,6 +1198,16 @@ def main():
         print("\nStopping.")
     finally:
         server.server_close()
+        shutdown_jobs()
+
+
+def shutdown_jobs(wait=30):
+    """Ask a running job to stop cleanly before the process exits (the job thread is a daemon)."""
+    stop_all()
+    thread = JOB_THREAD["thread"]
+    if thread is not None and thread.is_alive():
+        print(f"Asking the running job to stop (waiting up to {wait} s). An unfinished video is never left under its final name.")
+        thread.join(wait)
 
 
 if __name__ == "__main__":
