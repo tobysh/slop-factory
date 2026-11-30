@@ -35,7 +35,8 @@ Claude, Ollama or Edge TTS, and never write to the real `stories.db`.
 |---|---|
 | `story_engine.py` | Story pipeline: premises → similarity filter → beats → write → length/duplicate checks → continuity → rubric score → head-to-head vs `samples/` → save. Repairs and rewrites on rejection. LLM routing lives in `ask()` / `backend_for_stage()`. |
 | `video_stage.py` | Narration (Kokoro, Edge, Piper, silent), word timing (engine marks → Whisper → estimate), ASS captions, Pillow post card, audio-aware footage cuts, ffmpeg render, `videos/NNNNN.json` upload metadata. |
-| `webui.py` | Stdlib HTTP server + embedded single-page UI (`PAGE`). Runs jobs in a thread and captures stdout into `LogBuf`. |
+| `webui.py` | Stdlib HTTP server. Runs jobs (batches, renders, YouTube uploads) in a thread and captures stdout into `LogBuf`; `/api/job?after=N` sends only new activity events. Serves the single-page UI from `ui/` (`index.html` with `app.css` and `app.js` inlined into `PAGE`, re-read per request). |
+| `ui/` | The web UI: hash routes (`#/library/123`), sidebar job status, Library review keys (j/k, 1–0), Publish queue for `publisher.py`. All colours are CSS tokens in `app.css`; build DOM with `h()` and `textContent`, never `innerHTML` with data. |
 | `log_events.py` | Parses printed `[tag] a \| b \| c` lines into UI activity events. **Changing a print format in the pipeline can break the activity feed**, so update both together. |
 | `app_config.py` | Loads `config.json` and installs its values as env-var defaults. |
 | `local_story.py` | Loopback-only Ollama client (refuses remote and cloud models). |

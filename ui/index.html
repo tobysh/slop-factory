@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Story Engine</title>
+<style>/*APP_CSS*/</style></head><body>
+<div class="app">
+<aside class="sidebar" aria-label="Sidebar">
+ <div class="brand"><span class="brand-mark" aria-hidden="true">S</span><span>Story Engine</span></div>
+ <nav id="nav" aria-label="Main navigation">
+  <div class="nav-group">Produce</div>
+  <a href="#/create" data-route="create"><span class="ico" aria-hidden="true">✦</span>Create</a>
+  <a href="#/library" data-route="library"><span class="ico" aria-hidden="true">▤</span>Library<b class="nav-count" id="nav-library" title="Approved stories you have not rated"></b></a>
+  <a href="#/publish" data-route="publish"><span class="ico" aria-hidden="true">↑</span>Publish<b class="nav-count" id="nav-publish" title="Videos waiting for your upload review"></b></a>
+  <div class="nav-group">Design</div>
+  <a href="#/video" data-route="video"><span class="ico" aria-hidden="true">▣</span>Video design</a>
+  <a href="#/samples" data-route="samples"><span class="ico" aria-hidden="true">❝</span>Style samples</a>
+  <div class="nav-group">System</div>
+  <a href="#/settings" data-route="settings"><span class="ico" aria-hidden="true">⚙</span>Settings<b class="nav-dot hidden" id="nav-setup" title="Setup needs attention"></b></a>
+  <a href="#/admin" data-route="admin"><span class="ico" aria-hidden="true">⌫</span>Admin</a>
+ </nav>
+ <div class="jobcard" id="jobcard" role="status" aria-live="polite">
+  <div class="jobcard-head"><span class="dot" id="jc-dot"></span><strong id="jc-title">Idle</strong><span class="jc-time" id="jc-time"></span></div>
+  <div class="jc-detail" id="jc-detail">No job running.</div>
+  <div class="meter" id="jc-meter"><i id="jc-bar"></i></div>
+  <div class="jc-actions"><a class="btn ghost sm" href="#/create" id="jc-open">View activity</a><button class="btn danger sm hidden" id="jc-stop">Stop</button></div>
+ </div>
+</aside>
+
+<main id="main">
+<div class="banner hidden" id="conn-banner" role="alert">Cannot reach the app. Reconnecting…</div>
+
+<!-- CREATE -->
+<section id="tab-create" class="page">
+ <header class="page-head"><div><h1>Create</h1><p>Write a batch of stories. Each one is planned, drafted, checked and scored before it is saved.</p></div></header>
+ <div class="banner warn hidden" id="setup-banner"><span id="setup-banner-text">Your setup needs attention.</span><a class="btn sm secondary" href="#/settings">Review setup</a></div>
+ <div class="create-grid">
+  <div class="stack">
+   <div class="card" id="batch-card">
+    <div class="card-head"><h2>New batch</h2></div>
+    <div class="form-grid">
+     <div class="field"><label for="genre">Genre</label><select id="genre"></select></div>
+     <div class="field hidden" id="askbox"><label for="askstyle">Answers</label><select id="askstyle"><option value="multi">Several shorter answers</option><option value="single">One long answer</option></select></div>
+     <div class="field narrow"><label for="count">Stories</label><input id="count" type="number" min="1" max="50" value="3" inputmode="numeric"></div>
+     <div class="field"><label for="minutes">Length (minutes)</label><input id="minutes" type="number" min="0.5" max="40" step="0.1" value="2.7"><div class="presets" id="presets" role="group" aria-label="Length presets"></div></div>
+     <div class="field"><label for="fmt">Video format</label><select id="fmt"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Horizontal · 16:9</option><option value="youtube_pair">YouTube · 30m + Short</option></select></div>
+    </div>
+    <p class="hint" id="wordhint"></p>
+    <details class="disclosure"><summary>More options</summary>
+     <div class="form-grid">
+      <div class="field narrow"><label for="workers">In parallel</label><input id="workers" type="number" min="1" max="8" value="3"><span class="hint" id="workers-hint"></span></div>
+      <div class="field"><label class="check"><input id="split" type="checkbox"> Split long stories into parts</label><span class="hint">Each part opens with the title and later parts repeat about 10 seconds.</span></div>
+      <div class="field narrow"><label for="partminutes">Minutes per part</label><input id="partminutes" type="number" min="0.5" max="40" step="0.1" value="2.9" disabled></div>
+     </div>
+    </details>
+    <div class="banner warn hidden" id="warn"></div>
+    <div class="actions"><label class="check"><input id="render" type="checkbox" checked> Render videos afterwards</label><span class="spacer"></span>
+     <button class="btn secondary" id="renderonly">Render missing videos</button><button class="btn primary" id="go">Start batch</button><button class="btn danger hidden" id="stop">Stop</button></div>
+   </div>
+
+   <div class="card" id="run-card">
+    <div class="card-head"><div><h2 id="job-title">Ready when you are</h2><p class="sub" id="job-detail">Your batch progress will appear here.</p></div><span class="chip" id="job-state">Idle</span></div>
+    <div class="stats">
+     <div class="stat"><strong id="metric-approved">0</strong><span>Approved</span></div>
+     <div class="stat"><strong id="metric-videos">0</strong><span>Videos</span></div>
+     <div class="stat"><strong id="metric-retries">0</strong><span>Revisions</span></div>
+     <div class="stat"><strong id="metric-dropped">0</strong><span>Dropped</span></div>
+     <div class="stat"><strong id="metric-time">—</strong><span>Elapsed</span></div>
+    </div>
+    <div class="meter lg" role="progressbar" aria-label="Stories approved" aria-valuemin="0" aria-valuemax="100" id="progress"><i id="prog"></i></div>
+    <ol class="stages" id="stage-strip" aria-label="Pipeline stage"></ol>
+    <div class="tabbar" role="tablist" aria-label="Activity views" id="log-tabs">
+     <button role="tab" aria-selected="true" data-view="activity">Activity</button>
+     <button role="tab" aria-selected="false" data-view="issues">Needs attention <b id="issues-count"></b></button>
+     <button role="tab" aria-selected="false" data-view="all">All details</button>
+     <button role="tab" aria-selected="false" data-view="live">Live output <span class="dot sm hidden" id="live-dot"></span></button>
+     <button role="tab" aria-selected="false" data-view="console">Console</button>
+     <span class="spacer"></span>
+     <label class="check sm"><input type="checkbox" id="log-follow" checked> Follow</label>
+     <div class="menu"><button class="btn ghost sm" id="log-menu-btn" aria-haspopup="true" aria-expanded="false">Export ▾</button>
+      <div class="menu-pop hidden" id="log-menu"><a href="/api/log.txt" download="story-engine.log">Activity log (.txt)</a><a href="/api/model-logs.zip" download="model-logs.zip">Model logs (.zip)</a></div></div>
+    </div>
+    <div class="logview" id="log" aria-label="Batch activity" tabindex="0"><div class="empty">No activity yet. Start a batch to follow its progress.</div></div>
+    <div class="logview hidden" id="live-view">
+     <div class="live-tools"><span class="sub" id="live-meta">Local model answer text appears here as it is generated.</span><span class="chip" id="live-state">Waiting for a batch</span>
+      <label class="check sm"><input id="live-raw" type="checkbox"> Raw</label><button class="btn ghost sm" id="live-copy">Copy</button></div>
+     <pre id="live-text" tabindex="0" aria-label="Live model answer">Start a batch to watch the local model write.</pre>
+     <p class="hint" id="live-note">This is a draft in progress. It still needs to pass the quality checks.</p>
+    </div>
+    <pre class="logview console hidden" id="raw-log" tabindex="0"></pre>
+   </div>
+  </div>
+
+  <aside class="stack">
+   <div class="card">
+    <div class="card-head"><h2>At a glance</h2></div>
+    <div class="glance">
+     <a href="#/library?f=review" class="glance-item"><strong id="g-review">—</strong><span>To review</span></a>
+     <a href="#/library?f=missing" class="glance-item"><strong id="g-missing">—</strong><span>Need a video</span></a>
+     <a href="#/library?f=ready" class="glance-item"><strong id="g-ready">—</strong><span>Videos ready</span></a>
+     <a href="#/publish" class="glance-item"><strong id="g-queue">—</strong><span>Awaiting upload</span></a>
+    </div>
+   </div>
+   <div class="card">
+    <div class="card-head"><h2>Quality</h2><span class="chip" id="g-rate" title="Approved stories as a share of all saved drafts">—</span></div>
+    <p class="sub">Why drafts were rejected</p>
+    <div class="bars" id="g-reasons"><div class="empty sm">No rejections yet.</div></div>
+    <p class="sub" id="cal" style="margin-top:14px"></p>
+   </div>
+  </aside>
+ </div>
+</section>
+
+<!-- LIBRARY -->
+<section id="tab-library" class="page hidden">
+ <header class="page-head"><div><h1>Library</h1><p>Read, rate and render. Keys: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>1</kbd>–<kbd>0</kbd> rate, <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p></div>
+  <div class="head-actions"><button class="btn secondary" id="library-render">Render missing videos</button><button class="btn primary" id="import-open">Add a story</button></div></header>
+ <div class="lib" id="lib">
+  <div class="lib-list">
+   <div class="lib-tools">
+    <input id="library-search" type="search" placeholder="Search titles, genres or IDs" aria-label="Search stories">
+    <select id="library-sort" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="score">Highest score</option><option value="rating">Your rating</option></select>
+   </div>
+   <div class="chips" id="library-filters" role="group" aria-label="Filter stories"></div>
+   <p class="sub" id="library-count" role="status"></p>
+   <ul class="items" id="stories" role="listbox" aria-label="Stories" tabindex="0"></ul>
+  </div>
+  <div class="lib-detail" id="viewer" aria-live="polite">
+   <div class="empty tall" id="viewer-empty"><div><strong>Select a story</strong><p>Choose a story from the list to read it, rate it and check its video.</p></div></div>
+   <div id="viewer-body" class="hidden"></div>
+  </div>
+ </div>
+</section>
+
+<!-- PUBLISH -->
+<section id="tab-publish" class="page hidden">
+ <header class="page-head"><div><h1>Publish</h1><p>Approve rendered videos for YouTube. Uploads respect your daily limit and privacy setting.</p></div>
+  <div class="head-actions"><button class="btn primary" id="up-run">Upload due videos</button></div></header>
+ <div class="banner warn hidden" id="up-setup"></div>
+ <div class="card">
+  <div class="kv" id="up-summary"></div>
+ </div>
+ <div class="card flush">
+  <div class="table-tools"><div class="chips" id="up-filters" role="group" aria-label="Filter uploads"></div><span class="spacer"></span>
+   <div class="bulk hidden" id="up-bulk"><span id="up-selected"></span><button class="btn sm primary" data-bulk="approved">Approve</button><button class="btn sm secondary" data-bulk="skipped">Skip</button><button class="btn sm ghost" data-bulk="review">Back to review</button></div></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th class="cb"><input type="checkbox" id="up-all" aria-label="Select all"></th><th>Video</th><th>Length</th><th>Status</th><th></th></tr></thead><tbody id="up-rows"></tbody></table></div>
+  <div class="empty hidden" id="up-empty"></div>
+ </div>
+</section>
+
+<!-- VIDEO DESIGN -->
+<section id="tab-video" class="page hidden">
+ <header class="page-head"><div><h1>Video design</h1><p>Edit the title card and captions. The preview uses the same renderer as your videos.</p></div></header>
+ <div class="video-editor">
+  <div id="appearance-controls" class="stack">
+   <div class="card"><div class="card-head"><h2>Preview scene</h2></div><div class="form-grid two">
+    <div class="field"><label for="vp-format">Frame</label><select id="vp-format"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
+    <div class="field"><label for="vp-stage">Show</label><select id="vp-stage"><option value="title">Opening title</option><option value="captions">Story captions</option><option value="next_part">Next-part ending</option></select></div>
+    <div class="field full"><label for="vp-title">Sample title</label><textarea id="vp-title" rows="2" maxlength="300">My landlord charged rent for my houseplant.</textarea></div>
+    <div class="field full"><label for="vp-caption">Sample caption</label><input id="vp-caption" maxlength="200" value="It was printed on a cushion."></div>
+    <div class="field"><label for="vp-footage">Preview footage</label><select id="vp-footage"><option value="">Plain background</option></select></div>
+    <div class="field"><label for="vp-frame">Footage time (seconds)</label><input id="vp-frame" type="number" min="0" max="3600" value="1"></div></div>
+    <div class="actions"><button class="btn secondary sm" id="vp-use-story">Use the open library story</button><span class="hint">Rendered videos use each story’s own title and narration.</span></div>
+   </div>
+   <div class="card"><div class="card-head"><h2>Title card</h2></div><div class="form-grid two">
+    <div class="field"><label for="va-card">Layout</label><select id="va-card"><option value="post">Social post</option><option value="text">Text panel</option><option value="off">No title card</option></select></div>
+    <div class="field"><label for="va-card_name">Channel name</label><input id="va-card_name" maxlength="40"></div>
+    <div class="field"><label for="va-card_background">Card colour</label><input id="va-card_background" type="color"></div>
+    <div class="field"><label for="va-card_text">Text colour</label><input id="va-card_text" type="color"></div>
+    <div class="field full"><label for="va-card_width">Card width <output data-value="card_width"></output></label><input id="va-card_width" type="range" min="0.5" max="0.95" step="0.01"></div>
+    <div class="field full"><label for="va-card_y">Card position, top to bottom <output data-value="card_y"></output></label><input id="va-card_y" type="range" min="0.15" max="0.85" step="0.01"></div>
+    <div class="field full"><label for="va-card_font_scale">Title size <output data-value="card_font_scale"></output></label><input id="va-card_font_scale" type="range" min="0.6" max="1.5" step="0.05"></div>
+    <div class="field"><label for="va-title_secs">Title hold when not read aloud (s)</label><input id="va-title_secs" type="number" min="0" max="15" step="0.5"></div>
+    <div class="field"><label class="check"><input id="va-read_title" type="checkbox"> Read the title aloud</label></div></div>
+   </div>
+   <div class="card"><div class="card-head"><h2>Captions</h2></div><div class="form-grid two">
+    <div class="field"><label class="check"><input id="va-captions" type="checkbox"> Show story captions</label></div>
+    <div class="field"><label class="check"><input id="va-caption_animation" type="checkbox"> Pop animation</label></div>
+    <div class="field full"><label for="va-font">Font family</label><input id="va-font" list="video-fonts" maxlength="60"><datalist id="video-fonts"><option value="Noto Sans"><option value="DejaVu Sans"><option value="Liberation Sans"><option value="sans"></datalist></div>
+    <div class="field"><label for="va-caption_color">Spoken-word highlight</label><input id="va-caption_color" type="color"></div>
+    <div class="field"><label for="va-caption_base_color">Unspoken words</label><input id="va-caption_base_color" type="color"></div>
+    <div class="field"><label for="va-caption_outline_color">Outline</label><input id="va-caption_outline_color" type="color"></div>
+    <div class="field"><label for="va-caption_words">Words per caption (doubled for landscape)</label><input id="va-caption_words" type="number" min="1" max="8" step="1"></div>
+    <div class="field full"><label for="va-caption_scale">Caption size <output data-value="caption_scale"></output></label><input id="va-caption_scale" type="range" min="0.5" max="1.5" step="0.05"></div>
+    <div class="field full"><label for="va-caption_outline">Outline thickness <output data-value="caption_outline"></output></label><input id="va-caption_outline" type="range" min="0" max="3" step="0.1"></div>
+    <div class="field full"><label for="va-caption_y">Vertical caption position <output data-value="caption_y"></output></label><input id="va-caption_y" type="range" min="0.1" max="0.9" step="0.01"></div>
+    <div class="field full"><label for="va-caption_y_horizontal">Landscape caption position <output data-value="caption_y_horizontal"></output></label><input id="va-caption_y_horizontal" type="range" min="0.1" max="0.9" step="0.01"></div></div>
+   </div>
+  </div>
+  <aside class="preview-panel">
+   <div class="card">
+    <div class="card-head"><h2>Preview</h2><div class="head-actions"><button class="btn ghost sm" id="vp-refresh">Refresh</button><a class="btn ghost sm hidden" id="vp-download" download="video-design.png">Save image</a></div></div>
+    <div id="vp-framebox"><img id="vp-image" alt="Rendered preview of your video design" class="hidden"><div id="vp-placeholder" class="sub">Your preview will appear here.</div></div>
+    <p class="hint" id="vp-message" role="status"></p>
+   </div>
+  </aside>
+ </div>
+ <div class="savebar hidden" id="va-bar"><span id="va-message">Unsaved design changes. They apply to future renders only.</span><span class="spacer"></span><button class="btn ghost" id="va-reset">Reset to defaults</button><button class="btn secondary" id="va-discard">Discard</button><button class="btn primary" id="va-save">Save design</button></div>
+</section>
+
+<!-- SAMPLES -->
+<section id="tab-samples" class="page hidden">
+ <header class="page-head"><div><h1>Style samples</h1><p>Examples that guide the voice. New drafts are also compared head-to-head against them.</p></div></header>
+ <div class="split">
+  <div class="stack">
+   <div class="card"><div class="card-head"><h2>Add a sample</h2></div>
+    <div class="field"><label for="sgenre">Genre</label><select id="sgenre"></select></div>
+    <div class="field"><label for="stext">Sample story</label><textarea id="stext" rows="8" placeholder="Paste a story you want new drafts to sound like."></textarea><span class="hint">Saved as the next <code>genre_N.txt</code> in <code>samples/</code>.</span></div>
+    <div class="actions"><span class="spacer"></span><button class="btn primary" id="sadd">Add sample</button></div></div>
+   <div class="card flush"><div id="slist"></div></div>
+  </div>
+  <div class="card sticky" id="sview"><div class="empty tall"><div><strong>No sample open</strong><p>Choose a sample to read it.</p></div></div></div>
+ </div>
+</section>
+
+<!-- SETTINGS -->
+<section id="tab-settings" class="page hidden">
+ <header class="page-head"><div><h1>Settings</h1><p>Models, quality checks and narration. Saved to <code>config.json</code>.</p></div></header>
+ <div class="banner hidden" id="settings-locked">Settings are locked while a job runs. They unlock when it finishes.</div>
+ <div class="settings-grid">
+  <nav class="toc" aria-label="Settings sections"><a href="#set-setup">Setup checks</a><a href="#set-models">Story generation</a><a href="#set-quality">Quality</a><a href="#set-voice">Narration</a></nav>
+  <div class="stack" id="settings-form">
+   <div class="card" id="set-setup"><div class="card-head"><div><h2>Setup checks</h2><p class="sub" id="ready-summary" aria-live="polite">Checking your setup…</p></div><button class="btn ghost sm" id="ready-refresh">Check again</button></div>
+    <div class="checks" id="ready-checks" aria-live="polite"></div></div>
+
+   <div class="card" id="set-models"><div class="card-head"><h2>Story generation</h2></div>
+    <div class="form-grid two">
+     <div class="field full"><label for="backend">Model backend</label><select id="backend"><option value="api">Anthropic API key</option><option value="cli">Claude Code login (claude -p)</option><option value="local">Local model · Ollama (no Claude usage)</option><option value="hybrid">Hybrid · local planning and checks, Claude Code writing</option></select>
+      <span class="hint" id="backend-hint"></span></div>
+    </div>
+    <div id="local_settings" class="subpanel hidden">
+     <div class="form-grid three">
+      <div class="field"><label for="local_model">Default local model</label><select id="local_model"><option value="qwen3:8b">qwen3:8b</option></select></div>
+      <div class="field"><label for="local_url">Ollama address</label><input id="local_url" value="http://127.0.0.1:11434"></div>
+      <div class="field"><label for="local_context">Context size</label><select id="local_context"><option value="8192">8K · lower memory</option><option value="16384">16K · default</option><option value="32768">32K · more memory</option></select></div>
+     </div>
+     <details class="disclosure"><summary>Assign local models by task</summary>
+      <p class="hint">Blank uses the default model. Corrections use the writing model unless you choose another. Hybrid keeps writing and corrections on Claude Code.</p>
+      <div class="form-grid two" id="local-task-models"></div>
+     </details>
+     <div class="actions"><button class="btn secondary sm" id="local_refresh">Refresh model list</button><button class="btn secondary sm" id="local_check">Check local models</button><span class="hint" id="local_models_message" role="status"></span></div>
+     <p class="hint" id="local_message" role="status"></p>
+     <p class="hint">One-time setup: <code>bash scripts/serve_local.sh</code>, then <code>ollama pull qwen3:8b</code>. Local and hybrid run one story at a time.</p>
+    </div>
+    <div class="form-grid two" id="claude-models">
+     <div class="field"><label for="m_write">Writer model</label><input id="m_write" type="text" placeholder="claude-sonnet-5-5"><span class="hint">API backend only. Blank keeps the current model.</span></div>
+     <div class="field"><label for="m_score">Scoring and judging model</label><input id="m_score" type="text" placeholder="claude-sonnet-5-5"></div>
+     <div class="field"><label for="workers_s">Default parallel stories (1–8)</label><input id="workers_s" type="number" min="1" max="8"></div>
+    </div>
+   </div>
+
+   <div class="card" id="set-quality"><div class="card-head"><h2>Quality &amp; originality</h2></div>
+    <div class="form-grid three">
+     <div class="field"><label for="pass_mean">Pass mark</label><input id="pass_mean" type="number" min="1" max="10" step="0.5"><span class="hint">Average score out of 10.</span></div>
+     <div class="field"><label for="premise_sim">Premise similarity limit</label><input id="premise_sim" type="number" min="0.3" max="0.99" step="0.01"><span class="hint">0.3–0.99. Lower is stricter.</span></div>
+     <div class="field"><label for="samples_per_prompt">Samples shown per story</label><input id="samples_per_prompt" type="number" min="0" max="6"></div>
+     <div class="field"><label for="pairwise_rounds">Head-to-head rounds</label><input id="pairwise_rounds" type="number" min="0" max="5"><span class="hint">0 turns comparison off.</span></div>
+     <div class="field"><label for="pairwise_min_wins">Rounds the story must win</label><input id="pairwise_min_wins" type="number" min="0" max="5"></div>
+    </div>
+    <div class="toggles">
+     <label class="check"><input id="continuity" type="checkbox"><span><strong>Continuity checker</strong><small>An extra editor pass for contradictions.</small></span></label>
+     <label class="check"><input id="engagement" type="checkbox"><span><strong>Engagement hooks</strong><small>Closing question and open loops.</small></span></label>
+     <label class="check"><input id="comment_bait" type="checkbox"><span><strong>Comment bait</strong><small>Petty characters, debatable choices, small oddities.</small></span></label>
+    </div>
+   </div>
+
+   <div class="card" id="set-voice"><div class="card-head"><h2>Narration</h2></div>
+    <div class="form-grid three">
+     <div class="field"><label for="tts_backend">Narration engine</label><select id="tts_backend"><option value="kokoro">Kokoro · free local voice</option><option value="edge">Edge · online voice</option></select></div>
+     <div class="field"><label for="tts_local_voice">Local voice</label><select id="tts_local_voice"></select></div>
+     <div class="field"><label for="tts_edge_voice">Edge voice</label><select id="tts_edge_voice"><option>en-GB-RyanNeural</option><option>en-GB-SoniaNeural</option><option>en-US-GuyNeural</option><option>en-US-JennyNeural</option></select></div>
+     <div class="field"><label for="tts_speed">Voice speed</label><select id="tts_speed"><option value="1">Normal</option><option value="1.1">1.1x</option><option value="1.2">1.2x</option><option value="1.3">1.3x · TikTok</option><option value="1.4">1.4x</option><option value="1.5">1.5x</option></select><span class="hint">The total speed-up.</span></div>
+     <div class="field"><label for="tts_pitch">Voice pitch</label><select id="tts_pitch"><option value="0">Natural</option><option value="1">Slightly higher (+1)</option><option value="2">Higher (+2)</option><option value="3">High (+3)</option><option value="4">Very high (+4)</option></select></div>
+     <div class="field"><label for="tts_rate">Speaking rate</label><select id="tts_rate"><option value="-10%">Slower (-10%)</option><option value="-5%">Relaxed (-5%)</option><option value="+0%">Normal</option><option value="+5%">Faster (+5%)</option><option value="+10%">Fast (+10%)</option></select><span class="hint">Used only when voice speed is Normal.</span></div>
+    </div>
+    <p class="hint" id="tts_status"></p>
+    <div class="field"><label for="tts_text">Preview text</label><textarea id="tts_text" rows="3" maxlength="1500">I found her in the kitchen, holding the letter with both hands. "Did you know about this?" she asked. I pulled out the chair beside her. "No. But we are going to sort it out together."</textarea></div>
+    <div class="actions"><button class="btn secondary" id="tts_preview">Preview voice</button><button class="btn ghost" id="tts_tiktok" title="Speed 1.3x, pitch +2, and a normal synthesis rate">TikTok voice preset</button><span class="hint" id="tts_message"></span></div>
+    <audio id="tts_audio" controls class="hidden"></audio>
+   </div>
+   <p class="hint" id="env"></p>
+  </div>
+ </div>
+ <div class="savebar hidden" id="settings-bar"><span>You have unsaved changes.</span><span class="spacer"></span><button class="btn secondary" id="sdiscard">Discard</button><button class="btn primary" id="ssave">Save settings</button></div>
+</section>
+
+<!-- ADMIN -->
+<section id="tab-admin" class="page hidden">
+ <header class="page-head"><div><h1>Admin</h1><p>Delete generated data for a fresh start. A database backup is saved to <code>backups/</code> first. Footage, music, samples, models, settings and your YouTube sign-in are never touched.</p></div></header>
+ <div class="split">
+  <div class="card flush"><div class="card-head pad"><h2>Choose what to delete</h2><div class="head-actions"><button class="btn ghost sm" id="admin-all">Select all</button><button class="btn ghost sm" id="admin-none">Clear</button></div></div>
+   <div id="admin-list" class="checklist"></div></div>
+  <div class="card danger-zone"><div class="card-head"><h2>Confirm</h2></div>
+   <p class="sub" id="admin-note"></p>
+   <div class="field"><label id="admin-label" for="admin-confirm">Type DELETE to confirm</label><input id="admin-confirm" autocomplete="off" spellcheck="false"></div>
+   <div class="actions"><span class="spacer"></span><button class="btn danger" id="admin-go" disabled>Delete selected</button></div>
+   <p id="admin-msg" class="hint" aria-live="polite"></p></div>
+ </div>
+</section>
+</main>
+</div>
+
+<dialog id="import-dialog" aria-labelledby="import-title">
+ <form method="dialog" class="dialog-body" id="import-form">
+  <div class="card-head"><h2 id="import-title">Add your own story</h2><button class="btn ghost sm" value="cancel" aria-label="Close">✕</button></div>
+  <div class="form-grid two">
+   <div class="field"><label for="igenre">Genre</label><select id="igenre"></select></div>
+   <div class="field"><label for="ifile">Load a .txt (headline on line one)</label><input id="ifile" type="file" accept=".txt,text/plain"></div>
+   <div class="field full"><label for="ititle">Headline</label><input id="ititle" type="text" placeholder="When I Was Seventeen, My Family Moved Away Without Telling Me..."><span class="hint">Shown on the opening card and read first.</span></div>
+   <div class="field full"><label for="ibody">Story</label><textarea id="ibody" rows="10"></textarea><span class="hint" id="iwords"></span></div>
+   <div class="field"><label for="imode">Video output</label><select id="imode"><option value="single">One full-length video</option><option value="split">Split into multiple videos</option><option value="pair">Full video + opening Short</option></select></div>
+   <div class="field"><label for="iformat">Frame</label><select id="iformat"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
+   <div class="field hidden" id="ipartbox"><label for="ipartminutes">Minutes per part</label><input id="ipartminutes" type="number" min="0.5" max="40" step="0.1" value="2.9"></div>
+   <div class="field full"><label class="check"><input id="iextraspeed" type="checkbox"> Allow extra speed-up to fit a Short (single vertical video only)</label><span class="hint" id="imodehint"></span></div>
+  </div>
+  <div class="actions"><span class="hint" id="imsg"></span><span class="spacer"></span><button class="btn secondary" type="button" id="iaddonly">Add only</button><button class="btn primary" type="button" id="iadd">Add and render</button></div>
+ </form>
+</dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script>/*APP_JS*/</script></body></html>

@@ -1,0 +1,693 @@
+'use strict';
+/* ================================================================ helpers */
+const $=id=>document.getElementById(id);
+function h(tag,props,...kids){
+ const el=document.createElement(tag);
+ for(const [k,v] of Object.entries(props||{})){
+  if(v==null||v===false)continue;
+  if(k==='class')el.className=v;
+  else if(k==='text')el.textContent=v;
+  else if(k==='dataset')Object.assign(el.dataset,v);
+  else if(k.startsWith('on')&&typeof v==='function')el.addEventListener(k.slice(2),v);
+  else if(typeof v!=='string'&&k in el)el[k]=v;
+  else el.setAttribute(k,v===true?'':v);
+ }
+ for(const c of kids.flat()){if(c==null||c===false)continue;el.append(c.nodeType?c:document.createTextNode(String(c)))}
+ return el;
+}
+async function api(path,body){
+ const r=await fetch(path,body!==undefined?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+ let data;try{data=await r.json()}catch(e){throw new Error(r.ok?'The app sent a reply it could not read.':`Request failed (${r.status}).`)}
+ if(data&&data.error)throw new Error(data.error);
+ return data;
+}
+async function postBlob(path,body){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!r.ok){let msg=`Request failed (${r.status}).`;try{msg=(await r.json()).error||msg}catch(e){}throw new Error(msg)}
+ return r.blob();
+}
+function toast(message,kind='info',ms=4200){
+ const el=h('div',{class:'toast '+kind,role:kind==='bad'?'alert':'status',text:message});
+ $('toasts').append(el);setTimeout(()=>el.remove(),ms);
+}
+const fail=e=>toast(e.message||String(e),'bad',7000);
+/** Two-step destructive button: the first click arms it, the second runs the action. No browser dialogs. */
+function armed(btn,label,action){
+ const original=btn.textContent;let timer=null;
+ btn.addEventListener('click',async()=>{
+  if(!btn.classList.contains('armed')){btn.classList.add('armed');btn.textContent=label;timer=setTimeout(()=>{btn.classList.remove('armed');btn.textContent=original},3500);return}
+  clearTimeout(timer);btn.classList.remove('armed');btn.textContent=original;await action();
+ });
+ return btn;
+}
+async function busy(btn,fn){btn.disabled=true;btn.classList.add('busy');try{return await fn()}finally{btn.disabled=false;btn.classList.remove('busy')}}
+async function copyText(text,btn){
+ try{await navigator.clipboard.writeText(text);const t=btn.textContent;btn.textContent='Copied';setTimeout(()=>btn.textContent=t,1200)}
+ catch(e){toast('Copying was blocked by the browser. Select the text and copy it instead.','warn')}
+}
+const plural=(n,word)=>`${n} ${word}${n===1?'':'s'}`;
+const clock=s=>{s=Math.max(0,Math.round(s||0));return `${Math.floor(s/60)}:${String(s%60).padStart(2,'0')}`};
+const elapsedText=s=>{s=Math.max(0,Math.floor(s));return s>=3600?`${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`:`${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s`};
+const reasonText=status=>status.slice(9).replace(/_/g,' ');
+const typing=e=>e.target.closest('input,textarea,select,[contenteditable],video,audio');
+
+const state={settings:null,genres:[],wpm:145,job:null,rows:[],uploads:null,cal:null};
+
+/* ================================================================ router */
+const routes=['create','library','publish','video','samples','settings','admin'];
+const titles={create:'Create',library:'Library',publish:'Publish',video:'Video design',samples:'Style samples',settings:'Settings',admin:'Admin'};
+let route='create';
+function parseHash(){
+ const m=location.hash.match(/^#\/([a-z]+)(?:\/(\d+))?(?:\?(.*))?$/);
+ return {route:m&&routes.includes(m[1])?m[1]:'create',id:m&&m[2]?+m[2]:null,query:Object.fromEntries(new URLSearchParams((m&&m[3])||''))};
+}
+function onRoute(){
+ const {route:r,id,query}=parseHash();route=r;
+ for(const x of routes)$('tab-'+x).classList.toggle('hidden',x!==r);
+ document.querySelectorAll('#nav a').forEach(a=>{const on=a.dataset.route===r;a.classList.toggle('on',on);on?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});
+ updateTitle();
+ if(r==='library'){if(query.f)setLibFilter(query.f);loadStories().then(()=>{if(id)select(id,{scroll:true})})}
+ if(r==='publish')loadUploads();
+ if(r==='samples')loadSamples();
+ if(r==='settings'){loadSettings();checkReadiness()}
+ if(r==='admin')loadAdmin();
+ if(r==='video')loadVideo();
+ window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',onRoute);
+function updateTitle(){
+ const j=state.job,run=j&&j.running;
+ document.title=(run?`● ${jobLabel(j)} · `:'')+titles[route]+' · Story Engine';
+}
+
+/* ================================================================ job polling */
+let lastSeq=0,jobStarted=null,events=[],counts={},wasRunning=false,pollBusy=false,pollAgain=false,pollTimer=null,lastApproved=0,modelActivity={};
+function jobLabel(j){
+ if(!j||!j.running)return j&&j.error?'Needs attention':j&&j.started?'Finished':'Idle';
+ if(j.stopping)return 'Stopping';
+ if(j.kind==='upload')return 'Uploading';
+ if(j.phase==='videos')return 'Rendering';
+ return 'Writing';
+}
+async function pollJob(){
+ clearTimeout(pollTimer);
+ if(pollBusy){pollAgain=true;return}
+ pollBusy=true;
+ try{
+  const r=await api(`/api/job?after=${lastSeq}${logView==='console'?'&log=1':''}`);
+  $('conn-banner').classList.add('hidden');
+  if(lastSeq>0&&(r.job.started!==jobStarted||r.sequence<lastSeq)){events=[];lastSeq=0;jobStarted=r.job.started;pollAgain=true;return}
+  jobStarted=r.job.started;
+  if(lastSeq===0)events=r.events;else events.push(...r.events);
+  if(events.length>2000)events=events.slice(-2000);
+  const changed=r.sequence!==lastSeq;lastSeq=r.sequence;
+  counts=r.counts||{};state.job=r.job;state.wpm=r.wpm||state.wpm;modelActivity=r.model_activity||{};
+  if(r.log)$('raw-log').textContent=r.log.join('\n');
+  renderJob();
+  if(changed)renderActivity();
+  const j=r.job;
+  if(j.running&&(counts.approved||0)>lastApproved){lastApproved=counts.approved;loadStories()}
+  if(wasRunning&&!j.running)jobFinished(j);
+  if(!wasRunning&&j.running)lastApproved=0;
+  wasRunning=j.running;
+ }catch(e){$('conn-banner').classList.remove('hidden')}
+ finally{
+  pollBusy=false;
+  if(pollAgain){pollAgain=false;pollJob()}
+  else pollTimer=setTimeout(pollJob,state.job&&state.job.running?1500:document.hidden?15000:5000);
+ }
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollJob()});
+function jobFinished(j){
+ if(j.error)toast('The job stopped with an error: '+j.error,'bad',9000);
+ else if(j.kind==='upload')toast(`Uploads finished: ${plural(j.made||0,'video')} uploaded.`,'ok');
+ else toast(`Finished: ${plural(counts.approved||0,'story')} approved, ${plural(counts.videos||0,'video')} rendered.`,'ok');
+ loadStories();loadUploads();
+ if(route==='settings')renderSettingsLock();
+}
+function latestEvent(){for(let i=events.length-1;i>=0;i--){if(events[i].kind!=='usage')return events[i]}return null}
+function renderJob(){
+ const j=state.job;if(!j)return;
+ const run=j.running,done=counts.approved||0,label=jobLabel(j);
+ const percent=j.count?Math.min(100,done/j.count*100):0;
+ const indeterminate=run&&(!j.count||j.phase==='videos'||j.kind==='upload');
+ // sidebar card
+ $('jc-dot').className='dot'+(run?' run':j.error?' err':j.started?' done':'');
+ $('jc-title').textContent=run&&j.kind==='batch'&&j.phase!=='videos'&&j.count?`Writing ${done}/${j.count}`:label;
+ const last=latestEvent();
+ $('jc-detail').textContent=j.error||(last?last.title:run?'Starting…':j.started?'The last job has finished.':'No job running.');
+ $('jc-bar').style.width=(run?percent:0)+'%';$('jc-meter').classList.toggle('busy',indeterminate);
+ $('jc-stop').classList.toggle('hidden',!run);$('jc-stop').disabled=!!j.stopping;
+ // create page
+ $('job-state').textContent=label;$('job-state').className='chip '+(run?'ok':j.error?'bad':j.started?'acc':'');
+ $('job-title').textContent=run?(j.kind==='upload'?'Uploading to YouTube':j.phase==='videos'?'Rendering videos':'Writing and reviewing stories'):j.error?'The last job needs attention':j.started?'Last job finished':'Ready when you are';
+ $('job-detail').textContent=j.error||(j.started?`${done}${j.count?' of '+j.count:''} stories approved · ${plural(counts.videos||0,'video')} rendered`:'Your batch progress will appear here.');
+ $('metric-approved').textContent=done;$('metric-videos').textContent=counts.videos||0;$('metric-retries').textContent=counts.retry||0;$('metric-dropped').textContent=counts.dropped||0;
+ $('prog').style.width=percent+'%';$('progress').setAttribute('aria-valuenow',Math.round(percent));$('progress').classList.toggle('busy',indeterminate&&!percent);
+ const issues=(counts.retry||0)+(counts.dropped||0)+(counts.warning||0)+(counts.error||0)+(counts.repair||0);$('issues-count').textContent=issues||'';
+ for(const id of ['go','renderonly','library-render'])$(id).disabled=run;
+ $('stop').classList.toggle('hidden',!run);$('stop').disabled=!!j.stopping;
+ $('up-run').disabled=run||!dueCount();
+ renderStages();tick();updateTitle();
+ if(route==='settings')renderSettingsLock();
+}
+function tick(){
+ const j=state.job;if(!j)return;
+ const t=j.started?elapsedText((j.finished||Date.now()/1000)-j.started):'—';
+ $('metric-time').textContent=t;$('jc-time').textContent=j.started?t:'';
+}
+setInterval(()=>{if(state.job&&state.job.running)tick();liveClock()},1000);
+async function stopJob(){try{await api('/api/stop',{});toast('Stopping after the current step…');pollJob()}catch(e){fail(e)}}
+$('stop').onclick=stopJob;$('jc-stop').onclick=stopJob;
+
+/* ================================================================ activity log */
+let logView='activity';const eventNodes=new Map();let renderedFor=null;
+const kindLabels={retry:'Revising',dropped:'Dropped',success:'Done',usage:'Tokens',error:'Error',warning:'Notice',repair:'Repair',info:'Step'};
+const issueKinds=['retry','dropped','warning','error','repair'];
+function eventNode(e){
+ if(eventNodes.has(e.id))return eventNodes.get(e.id);
+ const time=h('time',{dateTime:e.time,text:new Date(e.time).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})});
+ const content=h('div',{class:'c'},h('div',{class:'t',text:e.title}));
+ if(e.detail)content.append(h('details',{},h('summary',{text:[e.stage,e.reason,'Details'].filter(Boolean).join(' · ')}),h('pre',{text:e.detail})));
+ const node=h('article',{class:'ev '+e.kind},time,h('span',{class:'badge',text:kindLabels[e.kind]||'Step'}),content);
+ eventNodes.set(e.id,node);return node;
+}
+function renderActivity(){
+ if(!['activity','issues','all'].includes(logView))return;
+ const log=$('log');
+ if(renderedFor!==jobStarted){eventNodes.clear();renderedFor=jobStarted}
+ const follow=$('log-follow').checked&&log.scrollTop+log.clientHeight>=log.scrollHeight-60;
+ const shown=events.filter(e=>logView==='all'||(logView==='issues'?issueKinds.includes(e.kind):e.kind!=='usage'));
+ const nodes=shown.map(eventNode);
+ if(!nodes.length)nodes.push(h('div',{class:'empty',text:events.length?'Nothing here. Everything in this batch went smoothly so far.':'No activity yet. Start a batch to follow its progress.'}));
+ const scroll=log.scrollTop;log.replaceChildren(...nodes);log.scrollTop=follow?log.scrollHeight:scroll;
+ if(eventNodes.size>2500){const keep=new Set(events.map(e=>e.id));for(const id of eventNodes.keys())if(!keep.has(id))eventNodes.delete(id)}
+}
+$('log-tabs').addEventListener('click',e=>{
+ const b=e.target.closest('[role=tab]');if(!b)return;logView=b.dataset.view;
+ document.querySelectorAll('#log-tabs [role=tab]').forEach(t=>t.setAttribute('aria-selected',String(t===b)));
+ $('log').classList.toggle('hidden',!['activity','issues','all'].includes(logView));
+ $('live-view').classList.toggle('hidden',logView!=='live');$('raw-log').classList.toggle('hidden',logView!=='console');
+ if(logView==='console'||logView==='live')pollJob();
+ renderActivity();
+});
+$('log-follow').onchange=()=>{if($('log-follow').checked)for(const id of ['log','raw-log','live-text'])$(id).scrollTop=$(id).scrollHeight};
+$('log-menu-btn').onclick=e=>{e.stopPropagation();const open=$('log-menu').classList.toggle('hidden');$('log-menu-btn').setAttribute('aria-expanded',String(!open))};
+document.addEventListener('click',()=>{$('log-menu').classList.add('hidden');$('log-menu-btn').setAttribute('aria-expanded','false')});
+
+/* ================================================================ live model output */
+let liveModel={},liveConnected=false;
+const stageNames={premises:'Premises',beats:'Story plan',write:'Draft',repair:'Corrections',continuity:'Continuity',score:'Scoring',compare:'Comparison',metadata:'Upload details'};
+const stageList=[['premises','Premises'],['beats','Plan'],['write','Draft'],['repair','Repair'],['continuity','Check'],['score','Score'],['compare','Compare'],['render','Video']];
+function renderStages(){
+ const j=state.job||{};
+ const active=!j.running?null:j.phase==='videos'?'render':j.kind==='upload'?null:(liveModel.stage||modelActivity.stage);
+ $('stage-strip').replaceChildren(...stageList.map(([key,label])=>{const li=h('li',{text:label});if(key===active){li.className='active';li.setAttribute('aria-current','step')}return li}));
+}
+function liveReadable(text){
+ if($('live-raw').checked)return text;
+ const m=text.match(/"body"\s*:\s*"((?:\\.|[^"\\])*)/s);if(!m)return text;
+ let body=m[1];if(body.endsWith('\\'))body=body.slice(0,-1);
+ try{return JSON.parse('"'+body+'"')}catch(e){return body.replace(/\\n/g,'\n').replace(/\\"/g,'"')}
+}
+function liveClock(){
+ const d=liveModel;if(!d.started)return;
+ const now=Date.now()/1000,elapsed=Math.floor((d.finished||now)-d.started),quiet=Math.max(0,Math.floor(now-d.updated));
+ const parts=[stageNames[d.stage]||d.stage,d.model,`${elapsed}s`,`${(d.characters||0).toLocaleString()} characters`];
+ if(d.output_tokens!=null)parts.push(`${d.output_tokens.toLocaleString()} tokens`);
+ if(['waiting','streaming'].includes(d.state))parts.push(d.state==='waiting'?'waiting for first output':`last output ${quiet}s ago`);
+ $('live-meta').textContent=parts.filter(Boolean).join(' · ');
+ $('live-note').textContent=d.error||(!liveConnected?'Reconnecting to the live feed. The batch continues on the server.':d.truncated?'Showing the latest 100,000 characters. The pipeline keeps the full answer.':d.state==='waiting'?'The model is loading or reading its prompt. No answer text yet.':quiet>20&&d.state==='streaming'?'No new text recently. The model request is still open.':'Draft output is shown before quality checks. Prompts and model thinking are not displayed.');
+}
+function renderLive(data){
+ liveModel=data;const box=$('live-text');
+ const follow=$('log-follow').checked&&box.scrollTop+box.clientHeight>=box.scrollHeight-60,scroll=box.scrollTop;
+ const text=data.text||(data.state==='waiting'?'Waiting for the model’s first answer…':'Start a batch to watch the local model write.');
+ const display=liveReadable(text);
+ if(box.textContent!==display){box.textContent=display;box.scrollTop=follow?box.scrollHeight:scroll}
+ const labels={waiting:'Reading prompt',streaming:'Writing live',complete:'Complete',error:'Request failed',stopped:'Stopped'};
+ $('live-state').textContent=labels[data.state]||'Waiting for a batch';
+ $('live-state').className='chip '+(data.state==='streaming'?'ok':data.state==='error'?'bad':'');
+ $('live-dot').classList.toggle('hidden',data.state!=='streaming');$('live-dot').classList.toggle('run',data.state==='streaming');
+ liveClock();renderStages();
+}
+const liveFeed=new EventSource('/api/live');
+liveFeed.addEventListener('output',ev=>{liveConnected=true;try{renderLive(JSON.parse(ev.data))}catch(e){$('live-note').textContent='Could not read a live update. Waiting for the next one.'}});
+liveFeed.onopen=()=>{liveConnected=true;liveClock()};
+liveFeed.onerror=()=>{liveConnected=false;liveClock()};
+$('live-raw').onchange=()=>renderLive(liveModel);
+$('live-copy').onclick=()=>copyText($('live-text').textContent,$('live-copy'));
+
+/* ================================================================ create */
+const presets=[[1.5,'90s'],[2.7,'Short ~3m'],[10,'10m'],[20,'20m'],[30,'30m']];
+$('presets').replaceChildren(...presets.map(([m,l])=>h('button',{type:'button',dataset:{m},text:l})));
+$('presets').onclick=e=>{const b=e.target.closest('[data-m]');if(b){$('minutes').value=b.dataset.m;hint()}};
+function hint(){
+ const m=parseFloat($('minutes').value)||0,fmt=$('fmt').value,wpm=state.wpm;
+ document.querySelectorAll('#presets button').forEach(b=>b.classList.toggle('on',+b.dataset.m===m));
+ const note=fmt==='youtube_pair'?'Landscape full story plus a vertical opening excerpt under 3 minutes with a spoken callout. Set the Related video in YouTube Studio after uploading.'
+  :m>3.9?'Long-form: written in parts from a story plan and posted as a regular video, not a Short. Slower and costs more per story.'
+  :fmt!=='vertical'?'':m>2.9?'Over the 3-minute Shorts and Reels limit. Narration is sped up to fit, but only so far.'
+  :m<1.0?'Under a minute: not eligible for TikTok Creator Rewards.':'Good short-form length. The headline is read first.';
+ $('wordhint').textContent=`About ${Math.round(m*wpm)} words per story at ${wpm} words per minute. ${note}`;
+}
+$('minutes').oninput=hint;
+$('split').onchange=()=>{$('partminutes').disabled=!$('split').checked};
+$('fmt').onchange=()=>{const paired=$('fmt').value==='youtube_pair';if(paired){$('minutes').value=30;$('split').checked=false;$('partminutes').disabled=true}$('split').disabled=paired;hint()};
+$('genre').onchange=()=>$('askbox').classList.toggle('hidden',$('genre').value!=='askreddit');
+$('go').onclick=()=>busy($('go'),async()=>{
+ try{await api('/api/start',{genre:$('genre').value,count:+$('count').value,minutes:+$('minutes').value,workers:+$('workers').value,render:$('render').checked,format:$('fmt').value,split_minutes:$('split').checked?+$('partminutes').value:0,ask_style:$('askstyle').value});
+  toast(`Batch started: ${plural(+$('count').value,'story')}.`,'ok');pollJob()}catch(e){fail(e)}});
+$('renderonly').onclick=()=>startRenderMissing($('renderonly'));
+$('library-render').onclick=()=>startRenderMissing($('library-render'));
+function startRenderMissing(btn){return busy(btn,async()=>{try{await api('/api/render',{format:$('fmt').value,split_minutes:$('split').checked?+$('partminutes').value:0});toast('Rendering missing videos. Progress is in the sidebar.','ok');pollJob()}catch(e){fail(e)}})}
+function envWarning(){
+ const st=state.settings;if(!st)return '';
+ if(st.backend==='api'&&!st.has_api_key)return 'No ANTHROPIC_API_KEY found. Set it before starting the UI, or switch to the Claude Code login backend in Settings.';
+ if(['cli','hybrid'].includes(st.backend)&&!st.has_claude_cli)return 'The "claude" command was not found on PATH. Install Claude Code and log in first.';
+ if(!st.has_ffmpeg)return 'ffmpeg was not found: stories will work, but videos cannot be rendered. Install ffmpeg.';
+ if(!st.footage_files)return 'No footage in the footage/ folder yet. Add gameplay clips you have the rights to before rendering videos.';
+ return '';
+}
+function applyCreateSettings(){
+ const st=state.settings;if(!st)return;
+ const w=envWarning();$('warn').textContent=w;$('warn').classList.toggle('hidden',!w);
+ const single=['local','hybrid'].includes(st.backend);$('workers').disabled=single;if(single)$('workers').value=1;
+ $('workers-hint').textContent=single?'Local and hybrid backends write one story at a time.':'';
+}
+
+/* ================================================================ glance & quality */
+function dueCount(){const u=state.uploads;if(!u)return 0;const room=Math.max(0,u.max_per_day-u.uploaded_24h);return Math.min(room,u.items.filter(i=>i.status==='approved'&&i.attempts<u.max_attempts).length)}
+function renderGlance(){
+ const rows=state.rows;
+ const n=f=>rows.filter(FILTERS.find(x=>x[0]===f)[2]).length;
+ $('g-review').textContent=n('review');$('g-missing').textContent=n('missing');$('g-ready').textContent=n('ready');
+ $('nav-library').textContent=n('review')||'';
+ const u=state.uploads,waiting=u?u.items.filter(i=>i.status==='review').length:0,queued=u?u.items.filter(i=>['review','approved'].includes(i.status)).length:0;
+ $('g-queue').textContent=u?queued:'—';$('nav-publish').textContent=waiting||'';
+ const c=state.cal;if(!c)return;
+ const rej=Object.entries(c.rejected||{}).sort((a,b)=>b[1]-a[1]),total=rej.reduce((s,[,v])=>s+v,0),approved=n('approved');
+ $('g-rate').textContent=approved+total?`${Math.round(approved/(approved+total)*100)}% approved`:'—';
+ $('g-reasons').replaceChildren(...(rej.length?rej.map(([k,v])=>h('div',{class:'bar-row'},h('span',{text:k.replace(/_/g,' ')}),h('b',{text:v}),h('div',{class:'meter'},h('i',{style:`width:${v/rej[0][1]*100}%`})))):[h('div',{class:'empty sm',text:'No rejections yet.'})]));
+ $('cal').textContent=c.rated?`You rated ${c.rated} stories (average ${c.avg_human}; the model gave ${c.avg_model}). `+(c.correlation==null?'Rate at least 3, with some variety, to see whether the model agrees with you.':`Agreement ${c.correlation}: near 1 means the automatic scores match your taste.`):'Rate stories in the Library to check whether the automatic scores match your taste.';
+}
+
+/* ================================================================ library */
+const FILTERS=[
+ ['review','To review',r=>r.status==='approved'&&r.human_rating==null],
+ ['missing','Needs video',r=>r.status==='approved'&&!r.has_video],
+ ['ready','Video ready',r=>r.has_video],
+ ['approved','Approved',r=>r.status==='approved'],
+ ['rejected','Rejected',r=>r.status.startsWith('rejected:')],
+ ['all','All',()=>true]];
+let libFilter=localStorage.getItem('libFilter')||'approved',selectedId=null,lastIndex=0,shown=[],viewToken=0;
+if(!FILTERS.some(f=>f[0]===libFilter))libFilter='approved';
+function setLibFilter(f){if(FILTERS.some(x=>x[0]===f)){libFilter=f;localStorage.setItem('libFilter',f);renderStories()}}
+async function loadStories(){
+ try{const [rows,cal]=await Promise.all([api('/api/stories'),api('/api/calibration')]);state.rows=rows;state.cal=cal;renderStories();renderGlance()}
+ catch(e){$('library-count').textContent='Could not load the library: '+e.message}
+}
+function scoreClass(v){const pass=state.settings?state.settings.pass_mean:7;return v==null?'':v>=pass?'hi':v<pass-1.5?'lo':'mid'}
+function statusChip(r){
+ if(r.status.startsWith('rejected:'))return h('span',{class:'chip bad',text:'Rejected · '+reasonText(r.status)});
+ if(r.upload==='uploaded')return h('span',{class:'chip acc',text:'Uploaded'});
+ if(r.has_video)return h('span',{class:'chip ok',text:'Video ready'});
+ return h('span',{class:'chip',text:r.scores&&r.scores.human_override?'Override · needs video':'Needs video'});
+}
+function renderStories(){
+ const rows=state.rows,query=$('library-search').value.trim().toLowerCase(),sort=$('library-sort').value;
+ $('library-filters').replaceChildren(...FILTERS.map(([key,label,test])=>h('button',{type:'button','aria-pressed':String(key===libFilter),dataset:{f:key}},label,h('b',{text:rows.filter(test).length}))));
+ const test=FILTERS.find(f=>f[0]===libFilter)[2];
+ shown=rows.filter(r=>test(r)&&(!query||`${r.id} ${r.title} ${r.genre}`.toLowerCase().includes(query)));
+ const by={new:(a,b)=>b.id-a.id,old:(a,b)=>a.id-b.id,score:(a,b)=>(b.model_mean??-1)-(a.model_mean??-1),rating:(a,b)=>(b.human_rating??-1)-(a.human_rating??-1)}[sort];
+ shown.sort(by);
+ $('library-count').textContent=`${shown.length} of ${rows.length} stories`;
+ const list=$('stories');
+ if(!shown.length){list.replaceChildren(h('li',{class:'empty',text:rows.length?'No stories match. Try another filter or search.':'No stories yet. Start a batch or add your own story.'}));return}
+ list.replaceChildren(...shown.map(r=>{
+  const mins=(r.words/state.wpm).toFixed(1);
+  return h('li',{class:'item',role:'option',id:'story-'+r.id,'aria-selected':String(r.id===selectedId),dataset:{id:r.id}},
+   h('div',{class:'item-title',text:r.title}),
+   h('div',{class:'item-meta'},h('span',{text:'#'+r.id}),h('span',{text:r.genre}),h('span',{text:`${mins} min`}),
+    r.model_mean!=null?h('span',{class:'score '+scoreClass(r.model_mean),title:'Model score',text:r.model_mean.toFixed(1)}):null,
+    r.human_rating!=null?h('span',{title:'Your rating',text:'★ '+r.human_rating}):null,statusChip(r)));
+ }));
+}
+$('library-filters').onclick=e=>{const b=e.target.closest('[data-f]');if(b)setLibFilter(b.dataset.f)};
+$('library-search').oninput=renderStories;$('library-sort').onchange=renderStories;
+$('stories').onclick=e=>{const li=e.target.closest('[data-id]');if(li)select(+li.dataset.id)};
+function markSelected(){document.querySelectorAll('#stories .item').forEach(li=>li.setAttribute('aria-selected',String(+li.dataset.id===selectedId)))}
+function select(id,{scroll=false}={}){
+ selectedId=id;const i=shown.findIndex(r=>r.id===id);if(i>=0)lastIndex=i;
+ markSelected();history.replaceState(null,'',`#/library/${id}`);
+ const li=$('story-'+id);if(li)li.scrollIntoView({block:scroll?'center':'nearest'});
+ view(id);
+}
+function move(delta){
+ if(!shown.length)return;
+ let i=shown.findIndex(r=>r.id===selectedId);
+ i=i<0?(delta>0?lastIndex:lastIndex-1):i+delta;
+ select(shown[Math.max(0,Math.min(shown.length-1,i))].id);
+}
+function closeStory(){
+ selectedId=null;$('viewer-body').classList.add('hidden');$('viewer-empty').classList.remove('hidden');$('lib').classList.remove('detail-open');
+ const v=document.querySelector('#viewer-body video');if(v)v.pause();
+ markSelected();history.replaceState(null,'','#/library');
+}
+document.addEventListener('keydown',e=>{
+ if(route!=='library'||e.ctrlKey||e.metaKey||e.altKey||document.querySelector('dialog[open]'))return;
+ if(e.key==='Escape'&&e.target===$('library-search')){$('library-search').blur();return}
+ if(typing(e))return;
+ if(e.key==='j'||e.key==='ArrowDown'){e.preventDefault();move(1)}
+ else if(e.key==='k'||e.key==='ArrowUp'){e.preventDefault();move(-1)}
+ else if(e.key==='/'){e.preventDefault();$('library-search').focus()}
+ else if(e.key==='Escape'&&selectedId)closeStory();
+ else if(/^[0-9]$/.test(e.key)&&selectedId){const row=state.rows.find(r=>r.id===selectedId);if(row&&row.status==='approved')rate(e.key==='0'?10:+e.key)}
+});
+async function rate(value){
+ const id=selectedId;
+ try{const r=await api('/api/story/rating',{id,rating:value});
+  const row=state.rows.find(x=>x.id===id);if(row)row.human_rating=value;
+  state.cal=r.calibration;document.querySelectorAll('#v-rating button[data-v]').forEach(b=>b.classList.toggle('on',+b.dataset.v===value));
+  renderStories();renderGlance();toast(value==null?'Rating cleared.':`Rated ${value}/10.`,'ok',1600);
+ }catch(e){fail(e)}
+}
+function scoreBars(scores){
+ const keys=['hook','twist','pacing','voice','tts','structure'].filter(k=>typeof scores[k]==='number');
+ if(!keys.length)return null;
+ return h('div',{class:'scores'},...keys.flatMap(k=>{const v=scores[k];return [h('span',{text:k==='tts'?'Read-aloud':k}),h('div',{class:'meter '+(v<5?'lo':v>=8?'hi':'')},h('i',{style:`width:${v*10}%`})),h('b',{text:v})]}));
+}
+async function view(id){
+ const token=++viewToken;
+ let s;try{s=await api('/api/story?id='+id)}catch(e){fail(e);return}
+ if(token!==viewToken)return;
+ const row=state.rows.find(r=>r.id===id)||{},rejected=s.status.startsWith('rejected:'),running=!!(state.job&&state.job.running),m=s.video_meta;
+ const mins=(s.words/state.wpm).toFixed(1);
+ const tools=[];
+ if(rejected){const b=h('button',{class:'btn primary',text:'Approve anyway',disabled:running,title:running?'Available when the current job finishes.':'Approve this saved draft so it can be rendered.'});
+  b.onclick=()=>busy(b,async()=>{try{await api('/api/story/override',{id});toast('Approved. You can render it now.','ok');await loadStories();view(id)}catch(e){fail(e)}});tools.push(b)}
+ const renderBtn=label=>{const b=h('button',{class:s.has_video?'btn ghost':'btn primary',text:label,disabled:running});b.onclick=()=>busy(b,async()=>{try{await api('/api/story/render',{id});toast('Rendering started. Progress is in the sidebar.','ok');pollJob()}catch(e){fail(e)}});return b};
+ if(!rejected&&!s.has_video)tools.push(renderBtn(s.scores&&s.scores.render_options?'Render saved choices':'Render video'));
+ if(s.has_video){
+  tools.push(h('a',{class:'btn primary',href:`/api/video?id=${id}`,download:s.video_file||`${s.file_stem}.mp4`,text:'Download video'}));
+  if(m&&m.description){const cap=h('button',{class:'btn secondary',text:'Copy upload caption'});cap.onclick=()=>copyText(m.description,cap);tools.push(cap)}
+ }
+ const copy=h('button',{class:'btn secondary',text:'Copy text'});copy.onclick=()=>copyText(`${s.title}\n\n${s.body}`,copy);
+ tools.push(copy,h('a',{class:'btn ghost',href:'/api/story.txt?id='+id,text:'Download .txt'}));
+ if(!rejected&&s.has_video)tools.push(renderBtn('Render again'));
+ const design=h('button',{class:'btn ghost',text:'Preview in video design'});design.onclick=()=>{useStoryInDesign(s);location.hash='#/video'};tools.push(design);
+ tools.push(h('span',{class:'spacer'}));
+ tools.push(armed(h('button',{class:'btn danger',text:'Delete'}),'Click again to delete',async()=>{
+  try{await api('/api/story/delete',{id});toast('Story deleted. Its premise stays remembered so it is not repeated.','ok');
+   state.rows=state.rows.filter(r=>r.id!==id);renderStories();renderGlance();
+   if(shown.length)move(1);else closeStory()}catch(e){fail(e)}}));
+
+ const side=[];
+ if(!rejected){
+  side.push(h('div',{},h('p',{class:'section-label',text:'Your rating'}),h('div',{class:'rating',id:'v-rating'},
+   ...Array.from({length:10},(_,i)=>{const v=i+1;return h('button',{type:'button',class:s.human_rating===v?'on':'',dataset:{v},text:v,title:`Rate ${v} (key ${v===10?0:v})`,onclick:()=>rate(v)})}),
+   h('button',{type:'button',class:'clear',text:'Clear',onclick:()=>rate(null)}))));
+ }
+ const bars=scoreBars(s.scores||{});
+ if(bars){const mean=row.model_mean!=null?` · average ${row.model_mean.toFixed(1)}`:'';const pw=s.scores.pairwise?` · head-to-head ${typeof s.scores.pairwise==='object'?JSON.stringify(s.scores.pairwise):s.scores.pairwise}`:'';
+  side.push(h('div',{},h('p',{class:'section-label',text:'Model scores'+mean+pw}),bars))}
+ if(rejected)side.push(h('div',{class:'callout bad'},h('strong',{text:'Rejected: '+reasonText(s.status)}),(s.scores&&(s.scores.rejection_feedback||s.scores.notes))||'No detailed feedback was saved.'));
+ else if(s.scores&&s.scores.human_override)side.push(h('div',{class:'callout warn'},h('strong',{text:'Approved by your override. Originally rejected: '+reasonText(s.scores.human_override.previous_status)}),s.scores.rejection_feedback||s.scores.notes||''));
+ else if(s.scores&&s.scores.notes)side.push(h('div',{class:'callout info'},h('strong',{text:'Editor notes'}),s.scores.notes));
+
+ let videoCol=null;
+ if(s.has_video){
+  const flags=m?[`${m.duration}s`,m.format,m.format==='vertical'&&m.shorts_eligible===false?'too long for Shorts':null,m.tiktok_rewards_eligible===false?'under 1 min for TikTok rewards':null,m.pairing_instructions||null].filter(Boolean).join(' · '):'';
+  const extra=[];
+  for(const p of (m&&m.series_parts)||[])extra.push(h('a',{class:'btn ghost sm',href:`/api/video?id=${id}&part=${p.part}`,download:p.file.split('/').pop(),text:'Part '+p.part}));
+  if(m&&m.short_file)extra.push(h('a',{class:'btn ghost sm',href:`/api/video?id=${id}&variant=short`,download:m.short_file.split('/').pop(),text:'Download Short'}));
+  videoCol=h('div',{class:'v-video'},h('video',{controls:true,preload:'metadata',src:`/api/video?id=${id}&t=${Date.now()}`,class:m&&m.format==='horizontal'?'landscape':''}),h('p',{class:'hint',text:flags}),extra.length?h('div',{class:'dl-row'},extra):null);
+ }
+ const bait=(s.scores&&s.scores.comment_bait)||[];
+ const body=$('viewer-body');
+ const old=body.querySelector('video');if(old)old.pause();
+ body.replaceChildren(
+  h('button',{class:'btn ghost sm v-back',text:'← All stories',onclick:closeStory}),
+  h('div',{class:'v-head'},h('div',{},h('h2',{text:s.title}),h('div',{class:'v-meta'},statusChip({...row,status:s.status,has_video:s.has_video}),h('span',{text:`#${s.id} · ${s.genre} · ${s.words} words · about ${mins} min`}))),
+   h('button',{class:'btn ghost sm',text:'✕',title:'Close (Esc)','aria-label':'Close story',onclick:closeStory})),
+  h('div',{class:'toolbar'},tools),
+  h('div',{class:'v-grid'+(videoCol?'':' novideo')},videoCol,h('div',{class:'v-side'},side)),
+  s.premise?h('div',{style:'margin-bottom:14px'},h('p',{class:'section-label',text:'Premise'}),h('p',{class:'premise',text:s.premise})):null,
+  bait.length?h('div',{style:'margin-bottom:14px'},h('p',{class:'section-label',text:'Planted for comments'}),h('p',{class:'premise',text:bait.join(' · ')})):null,
+  h('p',{class:'section-label',text:'Story'}),h('p',{class:'story-body',text:s.body}));
+ $('viewer-empty').classList.add('hidden');body.classList.remove('hidden');$('lib').classList.add('detail-open');
+ $('viewer').scrollTop=0;
+}
+
+/* ---------------------------------------------------------------- import dialog */
+function iwords(){const n=($('ititle').value+' '+$('ibody').value).trim().split(/\s+/).filter(Boolean).length;
+ $('iwords').textContent=n?`${n} words, about ${(n/state.wpm).toFixed(1)} min read aloud`+(n/state.wpm>2.95&&$('imode').value==='single'&&!$('iextraspeed').checked?'. This makes a full-length video with no extra speed-up.':''):''}
+function importMode(){
+ const mode=$('imode').value,paired=mode==='pair';$('iformat').disabled=paired;if(paired)$('iformat').value='horizontal';
+ $('ipartbox').classList.toggle('hidden',mode!=='split');
+ const extra=mode==='single'&&$('iformat').value==='vertical';$('iextraspeed').disabled=!extra;if(!extra)$('iextraspeed').checked=false;
+ $('imodehint').textContent=mode==='split'?'Keeps your voice speed. Every part opens with the title; later parts repeat about 10 seconds.':paired?'Landscape full video plus a vertical opening Short under 3 minutes. Set the Related video link in YouTube Studio.':$('iextraspeed').checked?'Speeds narration up within the existing limit to fit a Short. Very long stories can still run over 3 minutes.':'Keeps your voice speed and the full story with no time limit. Over 3 minutes is a regular upload.';
+ iwords();
+}
+$('import-open').onclick=()=>{importMode();$('import-dialog').showModal();$('ititle').focus()};
+$('import-form').addEventListener('submit',e=>{if(!e.submitter||e.submitter.value!=='cancel')e.preventDefault()});
+$('ibody').oninput=iwords;$('ititle').oninput=iwords;
+$('imode').onchange=importMode;$('iformat').onchange=importMode;$('iextraspeed').onchange=importMode;
+$('ifile').onchange=async()=>{const f=$('ifile').files[0];if(!f)return;const t=(await f.text()).trim(),i=t.indexOf('\n');
+ if(i>0&&!$('ititle').value){$('ititle').value=t.slice(0,i).replace(/^#+\s*/,'').trim();$('ibody').value=t.slice(i+1).trim()}else $('ibody').value=t;iwords()};
+async function importStory(render,btn){return busy(btn,async()=>{try{
+ const r=await api('/api/story/import',{genre:$('igenre').value,title:$('ititle').value,body:$('ibody').value,render,video_mode:$('imode').value,format:$('iformat').value,part_minutes:+$('ipartminutes').value,allow_extra_speedup:$('iextraspeed').checked});
+ $('import-dialog').close();$('ititle').value='';$('ibody').value='';$('ifile').value='';iwords();
+ toast(`Added as #${r.id}.`+(r.warnings.length?' '+r.warnings.join(' '):'')+(r.rendering?' Rendering now.':''),r.warnings.length?'warn':'ok',7000);
+ if(r.rendering)pollJob();
+ setLibFilter('all');await loadStories();select(r.id,{scroll:true});
+}catch(e){$('imsg').textContent=e.message}})}
+$('iadd').onclick=()=>importStory(true,$('iadd'));$('iaddonly').onclick=()=>importStory(false,$('iaddonly'));
+
+/* ================================================================ publish */
+const UP_FILTERS=[['review','Needs review'],['approved','Approved'],['failed','Failed'],['uploaded','Uploaded'],['skipped','Skipped'],['all','All']];
+const UP_CHIPS={review:['info','Needs review'],approved:['acc','Approved'],uploaded:['ok','Uploaded'],failed:['bad','Failed'],skipped:['','Skipped']};
+let upFilter=null;const upSel=new Set();
+async function loadUploads(){
+ try{state.uploads=await api('/api/uploads');renderUploads();renderGlance();$('up-run').disabled=!!(state.job&&state.job.running)||!dueCount()}
+ catch(e){$('up-setup').textContent='Could not load the upload queue: '+e.message;$('up-setup').classList.remove('hidden')}
+}
+function renderUploads(){
+ const u=state.uploads;if(!u)return;
+ const count=s=>s==='all'?u.items.length:u.items.filter(i=>i.status===s).length;
+ if(!upFilter)upFilter=count('review')?'review':'all';
+ const setup=!u.client_ready?'YouTube is not set up. Download an OAuth client file to secrets/youtube_client.json, then run: .venv/bin/python publisher.py auth youtube'
+  :!u.signed_in?'Not signed in to YouTube. Run: .venv/bin/python publisher.py auth youtube':'';
+ $('up-setup').textContent=setup;$('up-setup').classList.toggle('hidden',!setup);
+ const due=dueCount();
+ $('up-summary').replaceChildren(
+  ...[['Uploaded in the last 24 hours',`${u.uploaded_24h} of ${u.max_per_day}`],['Due on the next run',plural(due,'video')],['Privacy',u.privacy],['Review',u.require_review?'Required before upload':'Automatic'],['YouTube account',u.signed_in?'Signed in':'Not signed in']]
+   .map(([k,v])=>h('div',{},h('span',{text:k}),h('strong',{text:v}))));
+ $('up-run').textContent=due?`Upload ${plural(due,'due video')}`:'Nothing due to upload';
+ $('up-filters').replaceChildren(...UP_FILTERS.map(([k,l])=>h('button',{type:'button','aria-pressed':String(k===upFilter),dataset:{f:k}},l,h('b',{text:count(k)}))));
+ const items=u.items.filter(i=>upFilter==='all'||i.status===upFilter);
+ for(const id of [...upSel])if(!items.some(i=>i.id===id))upSel.delete(id);
+ $('up-empty').textContent=u.items.length?'Nothing in this list.':'No rendered videos yet. Render videos and they appear here for review.';
+ $('up-empty').classList.toggle('hidden',items.length>0);
+ $('up-rows').replaceChildren(...items.map(i=>{
+  const [cc,cl]=UP_CHIPS[i.status]||['',i.status];
+  const btn=(label,status,cls='ghost')=>h('button',{class:'btn sm '+cls,text:label,onclick:()=>setUploads([i.id],status)});
+  const actions=i.status==='review'?[btn('Approve','approved','primary'),btn('Skip','skipped')]:i.status==='approved'?[btn('Back to review','review')]
+   :i.status==='failed'?[btn('Retry','approved','secondary'),btn('Skip','skipped')]:i.status==='skipped'?[btn('Restore','review')]
+   :i.remote_id?[h('a',{class:'btn sm ghost',href:'https://youtube.com/watch?v='+encodeURIComponent(i.remote_id),target:'_blank',rel:'noopener',text:'Open on YouTube ↗'})]:[];
+  const cb=h('input',{type:'checkbox','aria-label':'Select '+i.title,checked:upSel.has(i.id),disabled:i.status==='uploaded',onchange:e=>{e.target.checked?upSel.add(i.id):upSel.delete(i.id);renderBulk()}});
+  return h('tr',{},h('td',{class:'cb'},cb),
+   h('td',{},h('a',{class:'t-title',href:`#/library/${i.id}`,text:i.title}),h('div',{class:'t-sub',text:[`#${i.id}`,i.genre,i.upload_title&&i.upload_title!==i.title?`Upload title: ${i.upload_title}`:null].filter(Boolean).join(' · ')}),
+    i.error?h('div',{class:'t-err',text:`${i.error} (attempt ${i.attempts} of ${u.max_attempts})`}):null),
+   h('td',{class:'num',text:i.duration?clock(i.duration):'—'}),
+   h('td',{},h('span',{class:'chip '+cc,text:cl})),
+   h('td',{class:'row-actions'},actions));
+ }));
+ $('up-all').checked=items.length>0&&items.filter(i=>i.status!=='uploaded').every(i=>upSel.has(i.id));
+ renderBulk();
+}
+function renderBulk(){$('up-bulk').classList.toggle('hidden',!upSel.size);$('up-selected').textContent=`${upSel.size} selected`}
+async function setUploads(ids,status){
+ try{const r=await api('/api/uploads/status',{ids,status});state.uploads=r;upSel.clear();renderUploads();renderGlance();
+  const verb={approved:'approved',skipped:'skipped',review:'moved back to review'}[status];
+  toast(r.changed.length?`${plural(r.changed.length,'video')} ${verb}.`:'Nothing changed: those videos are not in a state that allows it.',r.changed.length?'ok':'warn')}
+ catch(e){fail(e)}
+}
+$('up-filters').onclick=e=>{const b=e.target.closest('[data-f]');if(b){upFilter=b.dataset.f;upSel.clear();renderUploads()}};
+$('up-all').onchange=e=>{const items=state.uploads.items.filter(i=>(upFilter==='all'||i.status===upFilter)&&i.status!=='uploaded');items.forEach(i=>e.target.checked?upSel.add(i.id):upSel.delete(i.id));renderUploads()};
+$('up-bulk').onclick=e=>{const b=e.target.closest('[data-bulk]');if(b)setUploads([...upSel],b.dataset.bulk)};
+$('up-run').onclick=()=>busy($('up-run'),async()=>{try{await api('/api/uploads/run',{});toast('Uploading. Progress is in the sidebar.','ok');pollJob()}catch(e){fail(e)}});
+
+/* ================================================================ video design */
+let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0;
+function videoValues(){const v={};for(const key of videoKeys){const el=$('va-'+key);if(!el)continue;v[key]=el.type==='checkbox'?el.checked:['range','number'].includes(el.type)?Number(el.value):el.value}return v}
+function setVideoValues(value){for(const [key,v] of Object.entries(value)){const el=$('va-'+key);if(el){if(el.type==='checkbox')el.checked=v;else el.value=v}}videoLabels()}
+function videoLabels(){document.querySelectorAll('[data-value]').forEach(el=>{const key=el.dataset.value,v=Number($('va-'+key).value);el.textContent=key.includes('scale')||key==='caption_outline'?v.toFixed(2)+'×':Math.round(v*100)+'%'})}
+function videoDirty(){$('va-bar').classList.toggle('hidden',JSON.stringify(videoValues())===JSON.stringify(videoSaved))}
+async function loadVideo(){
+ if(videoLoaded)return;
+ try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);setVideoValues(s.video);videoSaved=videoValues();
+  for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));videoLoaded=true;queueVideoPreview()}
+ catch(e){$('vp-message').textContent=e.message}
+}
+function queueVideoPreview(){videoLabels();videoDirty();previewRevision++;clearTimeout(previewTimer);previewTimer=setTimeout(renderVideoPreview,450)}
+async function renderVideoPreview(){
+ if(!videoLoaded)return;if(previewBusy){previewDirty=true;return}
+ previewBusy=true;previewDirty=false;const revision=previewRevision;$('vp-message').textContent='Rendering preview…';
+ try{const blob=await postBlob('/api/video/preview',{video:videoValues(),format:$('vp-format').value,stage:$('vp-stage').value,title:$('vp-title').value,caption:$('vp-caption').value,footage:$('vp-footage').value,frame_at:Number($('vp-frame').value)});
+  if(revision!==previewRevision){previewDirty=true;return}
+  const next=URL.createObjectURL(blob);$('vp-image').src=next;$('vp-image').classList.remove('hidden');$('vp-placeholder').classList.add('hidden');
+  $('vp-framebox').style.aspectRatio=$('vp-format').value==='vertical'?'9 / 16':'16 / 9';
+  $('vp-download').href=next;$('vp-download').classList.remove('hidden');if(videoPreviewUrl)URL.revokeObjectURL(videoPreviewUrl);videoPreviewUrl=next;
+  $('vp-message').textContent='Rendered with the real video renderer.';
+ }catch(e){$('vp-message').textContent=e.message}
+ finally{previewBusy=false;if(previewDirty)renderVideoPreview()}
+}
+$('appearance-controls').addEventListener('input',e=>{if(/^v[ap]-/.test(e.target.id))queueVideoPreview()});
+$('appearance-controls').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')queueVideoPreview()});
+$('vp-refresh').onclick=()=>{clearTimeout(previewTimer);renderVideoPreview()};
+$('va-reset').onclick=()=>{setVideoValues(videoDefaults);queueVideoPreview()};
+$('va-discard').onclick=()=>{setVideoValues(videoSaved);queueVideoPreview()};
+$('va-save').onclick=()=>busy($('va-save'),async()=>{try{await api('/api/settings',{video:videoValues()});videoSaved=videoValues();videoDirty();toast('Video design saved. It applies to the next render.','ok')}catch(e){fail(e)}});
+function useStoryInDesign(s){$('vp-title').value=s.title.slice(0,300);$('vp-caption').value=s.body.split(/\s+/).slice(0,12).join(' ').slice(0,200);if(videoLoaded)queueVideoPreview()}
+$('vp-use-story').onclick=async()=>{if(!selectedId){toast('Open a story in the Library first.','warn');return}try{useStoryInDesign(await api('/api/story?id='+selectedId))}catch(e){fail(e)}};
+
+/* ================================================================ samples */
+async function loadSamples(){
+ let d;try{d=await api('/api/samples')}catch(e){fail(e);return}
+ const groups=Object.entries(d);
+ $('slist').replaceChildren(...groups.map(([g,items])=>h('div',{class:'sample-group'},h('h3',{},g,h('span',{class:'chip',text:items.length})),
+  items.length?items.map(it=>h('div',{class:'sample-row'},h('button',{class:'link',text:it.name,onclick:()=>openSample(it.name)}),h('span',{class:'sub',text:`${it.words} words`}),
+   armed(h('button',{class:'btn ghost sm',text:'Delete'}),'Confirm delete',async()=>{try{await api('/api/sample/delete',{name:it.name});toast(`Deleted ${it.name}.`,'ok');loadSamples()}catch(e){fail(e)}}))):h('p',{class:'sub',text:'No samples yet.'}))));
+}
+async function openSample(name){try{const s=await api('/api/sample?name='+encodeURIComponent(name));$('sview').replaceChildren(h('div',{class:'card-head'},h('h2',{text:s.name})),h('p',{class:'sample-text',text:s.text}))}catch(e){fail(e)}}
+$('sadd').onclick=()=>busy($('sadd'),async()=>{try{const r=await api('/api/sample',{genre:$('sgenre').value,text:$('stext').value});toast('Saved as '+r.name,'ok');$('stext').value='';loadSamples()}catch(e){fail(e)}});
+
+/* ================================================================ settings */
+const localTaskLabels={premises:'Story ideas',beats:'Outlines',write:'Writing',repair:'Corrections & repairs',continuity:'Continuity checks',score:'Quality scoring',compare:'Sample comparisons',metadata:'Titles & upload details'};
+$('local-task-models').replaceChildren(...Object.entries(localTaskLabels).map(([stage,label])=>{const sel=h('select',{id:'lm-'+stage});sel.add(new Option(stage==='repair'?'Use writing model':'Use default model',''));return h('div',{class:'field'},h('label',{for:'lm-'+stage,text:label}),sel)}));
+let localModelsLoadedAt=0,localModelsUrl='',localModelsRequest=0,settingsSnapshot=null;
+function populateLocalModels(models){
+ const installed=[...new Set(models)].sort((a,b)=>a.localeCompare(b));
+ for(const id of ['local_model',...Object.keys(localTaskLabels).map(s=>'lm-'+s)]){
+  const select=$(id),value=select.value,options=[];
+  if(id!=='local_model')options.push(new Option(id==='lm-repair'?'Use writing model':'Use default model',''));
+  else if(!value&&!installed.length)options.push(new Option('No local models installed',''));
+  options.push(...installed.map(m=>new Option(m,m)));
+  if(value&&!installed.includes(value))options.push(new Option(value+' (not installed)',value));
+  select.replaceChildren(...options);select.value=value||(id==='local_model'?(installed[0]||''):'');
+ }
+ settingsDirty();
+}
+async function refreshLocalModels(force=false){
+ const url=$('local_url').value.trim();
+ if(!force&&localModelsUrl===url&&Date.now()-localModelsLoadedAt<15000)return;
+ const request=++localModelsRequest;localModelsUrl=url;localModelsLoadedAt=Date.now();
+ $('local_refresh').disabled=true;$('local_models_message').textContent='Loading installed models from Ollama…';
+ try{const r=await api('/api/local/models?url='+encodeURIComponent(url));if(request!==localModelsRequest||url!==$('local_url').value.trim())return;
+  populateLocalModels(r.models);$('local_models_message').textContent=r.models.length?`${plural(r.models.length,'installed model')} available.`:'No local models installed on this Ollama server. Download one with ollama pull, then refresh.'}
+ catch(e){if(request!==localModelsRequest)return;localModelsLoadedAt=0;$('local_models_message').textContent='Could not load models. '+e.message}
+ finally{if(request===localModelsRequest)$('local_refresh').disabled=false}
+}
+$('local_refresh').onclick=()=>refreshLocalModels(true);$('local_url').onchange=()=>refreshLocalModels(true);
+for(const id of ['local_model',...Object.keys(localTaskLabels).map(s=>'lm-'+s)])$(id).addEventListener('focus',()=>refreshLocalModels());
+function localTaskModels(){return Object.fromEntries(Object.keys(localTaskLabels).map(stage=>[stage,$('lm-'+stage).value.trim()]))}
+function localSettings(){return {url:$('local_url').value.trim(),model:$('local_model').value.trim(),context:+$('local_context').value}}
+const backendHints={api:'Uses your ANTHROPIC_API_KEY. Model fields below apply.',cli:'Uses your Claude Code login through claude -p.',local:'Every stage runs on Ollama. No Claude usage.',hybrid:'Ollama plans, checks and scores; Claude Code writes and repairs.'};
+function showBackend(){
+ const b=$('backend').value,local=['local','hybrid'].includes(b);
+ $('local_settings').classList.toggle('hidden',!local);$('backend-hint').textContent=backendHints[b]||'';
+ $('m_write').disabled=b!=='api';$('m_score').disabled=b!=='api';
+ for(const stage of ['write','repair'])$('lm-'+stage).disabled=b==='hybrid';
+ if(local)refreshLocalModels();
+}
+$('backend').onchange=()=>{showBackend();settingsDirty()};
+$('local_check').onclick=()=>busy($('local_check'),async()=>{$('local_message').textContent='Checking Ollama…';try{const r=await api('/api/local/check',{local:localSettings(),local_models:localTaskModels(),backend:$('backend').value});populateLocalModels(r.models);$('local_message').textContent=r.message}catch(e){$('local_message').textContent=e.message}});
+function narrationSettings(){return {backend:$('tts_backend').value,local_voice:$('tts_local_voice').value,edge_voice:$('tts_edge_voice').value,rate:$('tts_rate').value,speed:parseFloat($('tts_speed').value),pitch:parseFloat($('tts_pitch').value)}}
+function selectValue(id,value){const el=$(id);if(![...el.options].some(o=>o.value===value))el.add(new Option(value,value));el.value=value}
+let previewUrl=null;
+$('tts_tiktok').onclick=()=>{$('tts_speed').value='1.3';$('tts_pitch').value='2';$('tts_rate').value='+0%';settingsDirty();$('tts_message').textContent='TikTok voice selected: 1.3x, pitch +2. Preview it, then save.'};
+$('tts_preview').onclick=()=>busy($('tts_preview'),async()=>{$('tts_message').textContent='Generating preview…';try{
+ const blob=await postBlob('/api/narration/preview',{narration:narrationSettings(),text:$('tts_text').value});
+ if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(blob);const audio=$('tts_audio');audio.src=previewUrl;audio.classList.remove('hidden');
+ $('tts_message').textContent='Preview ready. Save settings to use this voice for videos.';audio.play().catch(()=>{});
+}catch(e){$('tts_message').textContent=e.message}});
+function collectSettings(){
+ return {local:localSettings(),local_models:localTaskModels(),narration:narrationSettings(),backend:$('backend').value,pass_mean:$('pass_mean').value,workers:$('workers_s').value,premise_sim:$('premise_sim').value,samples_per_prompt:$('samples_per_prompt').value,pairwise_rounds:$('pairwise_rounds').value,pairwise_min_wins:$('pairwise_min_wins').value,continuity:$('continuity').checked,engagement:$('engagement').checked,comment_bait:$('comment_bait').checked,
+  models:{write:$('m_write').value,beats:$('m_write').value,score:$('m_score').value,compare:$('m_score').value,continuity:$('m_score').value}};
+}
+function settingsDirty(){if(settingsSnapshot===null)return;$('settings-bar').classList.toggle('hidden',JSON.stringify(collectSettings())===settingsSnapshot)}
+function renderSettingsLock(){const run=!!(state.job&&state.job.running);$('settings-locked').classList.toggle('hidden',!run);$('ssave').disabled=run}
+$('settings-form').addEventListener('input',settingsDirty);$('settings-form').addEventListener('change',settingsDirty);
+async function loadSettings(force=false){
+ if(!force&&settingsSnapshot!==null&&!$('settings-bar').classList.contains('hidden'))return; // keep unsaved edits
+ let s;try{const st=await api('/api/status');s=st.settings;state.settings=s}catch(e){fail(e);return}
+ for(const k of ['backend','pass_mean','premise_sim','samples_per_prompt','pairwise_rounds','pairwise_min_wins'])$(k).value=s[k];
+ $('m_write').value=s.models.write;$('m_score').value=s.models.score;$('workers_s').value=s.workers;
+ $('continuity').checked=s.continuity;$('engagement').checked=s.engagement;$('comment_bait').checked=s.comment_bait;
+ for(const stage of Object.keys(localTaskLabels))selectValue('lm-'+stage,s.local_models?.[stage]||'');
+ $('local_url').value=s.local.url;selectValue('local_model',s.local.model);selectValue('local_context',String(s.local.context));
+ $('tts_local_voice').replaceChildren(...Object.entries(s.local_voices).map(([value,label])=>new Option(label,value)));
+ selectValue('tts_backend',s.narration.backend);selectValue('tts_local_voice',s.narration.local_voice);selectValue('tts_edge_voice',s.narration.edge_voice);
+ selectValue('tts_rate',s.narration.rate);selectValue('tts_speed',String(s.narration.speed));selectValue('tts_pitch',String(s.narration.pitch));
+ $('tts_status').textContent=s.kokoro_ready?'Local voice files are installed.':'Local voice files are missing. Run .venv/bin/python scripts/setup_kokoro.py to install them.';
+ $('env').textContent=`Story model: ${s.backend==='hybrid'?s.local.model+' + Claude Code':s.backend==='local'?s.local.model:s.backend==='cli'?'Claude Code default':s.model}. API key found: ${s.has_api_key?'yes':'no'}. Claude Code CLI found: ${s.has_claude_cli?'yes':'no'}. ffmpeg found: ${s.has_ffmpeg?'yes':'no'}. Footage files: ${s.footage_files}.`;
+ showBackend();settingsSnapshot=JSON.stringify(collectSettings());settingsDirty();renderSettingsLock();
+}
+$('sdiscard').onclick=()=>loadSettings(true);
+$('ssave').onclick=()=>busy($('ssave'),async()=>{try{const r=await api('/api/settings',collectSettings());state.settings=r.settings;settingsSnapshot=JSON.stringify(collectSettings());settingsDirty();applyCreateSettings();hint();toast('Settings saved to config.json.','ok');checkReadiness()}catch(e){fail(e)}});
+async function checkReadiness(){
+ const btn=$('ready-refresh');btn.disabled=true;
+ try{const r=await api('/api/readiness'),ok=r.stories_ready&&r.videos_ready;
+  $('nav-setup').classList.toggle('hidden',ok);
+  const missing=r.checks.filter(c=>c.state==='missing').map(c=>c.name);
+  $('setup-banner-text').textContent=ok?'':`Setup needs attention: ${missing.join(', ')||'see the setup checks'}.`;$('setup-banner').classList.toggle('hidden',ok);
+  $('ready-summary').textContent=`Stories: ${r.stories_ready?'ready':'needs attention'} · Videos: ${r.videos_ready?'ready':'needs attention'}`;
+  const order={missing:0,warning:1,ready:2};
+  $('ready-checks').replaceChildren(...[...r.checks].sort((a,b)=>order[a.state]-order[b.state]).map(c=>h('div',{class:'check-item '+c.state},
+   h('span',{class:'mark',text:c.state==='ready'?'✓':c.state==='warning'?'○':'!'}),h('strong',{text:c.name+(c.state==='warning'?' (optional)':'')}),
+   h('div',{text:c.detail}),c.fix?h('div',{},h('code',{text:c.fix})):null)));
+ }catch(e){$('ready-summary').textContent='Could not check setup: '+e.message}
+ finally{btn.disabled=false}
+}
+$('ready-refresh').onclick=checkReadiness;
+
+/* ================================================================ admin */
+let adminInfo=null;
+const adminNote={videos:'Videos waiting in the upload queue are removed too; uploaded ones stay on YouTube.',stories:'Also deletes the videos made from these stories.',premises:'The next batch may repeat old ideas.',history:'Without it, a story could be uploaded to YouTube a second time.'};
+function adminSelected(){return [...document.querySelectorAll('#admin-list input')].filter(i=>i.checked).map(i=>i.value)}
+function adminRefresh(){
+ const sel=adminSelected(),word=adminInfo?adminInfo.confirm:'DELETE';
+ $('admin-go').disabled=!adminInfo||!sel.length||$('admin-confirm').value!==word||adminInfo.running;
+ $('admin-note').textContent=(sel.length?sel.filter(k=>adminNote[k]).map(k=>adminNote[k]).join(' '):'Choose the data to delete.')+(adminInfo&&adminInfo.running?' A job is running: stop it first.':'');
+}
+function adminRender(){
+ const inv=adminInfo.inventory;
+ $('admin-list').replaceChildren(...Object.entries(inv).map(([k,v])=>h('label',{},h('input',{type:'checkbox',value:k,onchange:adminRefresh}),h('span',{text:v.label}),h('span',{class:'sub',text:`${v.count} · ${(v.bytes/1e6).toFixed(1)} MB`}))));
+ $('admin-label').textContent='Type '+adminInfo.confirm+' to confirm';adminRefresh();
+}
+async function loadAdmin(){try{adminInfo=await api('/api/admin/inventory');adminRender()}catch(e){$('admin-msg').textContent=e.message}}
+$('admin-confirm').oninput=adminRefresh;
+$('admin-all').onclick=()=>{document.querySelectorAll('#admin-list input').forEach(i=>i.checked=true);adminRefresh()};
+$('admin-none').onclick=()=>{document.querySelectorAll('#admin-list input').forEach(i=>i.checked=false);adminRefresh()};
+$('admin-go').onclick=async()=>{
+ const cats=adminSelected(),whole=cats.length===Object.keys(adminInfo.inventory).length;
+ $('admin-go').disabled=true;$('admin-msg').textContent='Deleting…';
+ try{const r=await api('/api/admin/wipe',{categories:whole?['everything']:cats,confirm:$('admin-confirm').value});
+  adminInfo.inventory=r.inventory;$('admin-confirm').value='';adminRender();
+  $('admin-msg').textContent=`Done. Backup saved to ${r.report.backup||'(no database yet)'}.`;toast('Selected data deleted.','ok');loadStories();loadUploads()}
+ catch(e){$('admin-msg').textContent=e.message;adminRefresh()}
+};
+
+/* ================================================================ boot */
+async function boot(){
+ try{
+  const s=await api('/api/status');state.settings=s.settings;state.genres=s.genres;state.wpm=s.wpm;
+  for(const id of ['genre','sgenre','igenre'])$(id).replaceChildren(...s.genres.map(g=>new Option(g,g)));
+  $('minutes').value=s.settings.minutes;$('askstyle').value=s.settings.ask_style;$('workers').value=s.settings.workers;
+  $('askbox').classList.toggle('hidden',$('genre').value!=='askreddit');
+  applyCreateSettings();hint();
+ }catch(e){$('conn-banner').classList.remove('hidden')}
+ onRoute();pollJob();loadStories();loadUploads();checkReadiness();
+}
+boot();
