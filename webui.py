@@ -613,6 +613,8 @@ def settings():
         "narration": dict(vs.NARRATION),
         "video": dict(vs.APPEARANCE),
         "video_defaults": dict(video_appearance.DEFAULTS),
+        "video_genres": {g: dict(v) for g, v in vs.GENRE_APPEARANCE.items()},
+        "genres_list": list(se.GENRES),
         "footage_choices": [p.name for p in vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT) if not p.is_symlink()],
         "local_voices": dict(vs.local_tts.VOICES),
         "kokoro_ready": probes()["kokoro_ready"],
@@ -668,6 +670,19 @@ def ensure_not_running(action):
 
 def apply_settings(d):
     video = video_appearance.validate(d["video"], vs.APPEARANCE) if "video" in d else None
+    genre_looks = None
+    if "video_genres" in d:
+        if not isinstance(d["video_genres"], dict):
+            raise ValueError("Genre designs must be an object.")
+        base = video or vs.APPEARANCE
+        genre_looks = {}
+        for genre, values in d["video_genres"].items():
+            if genre not in se.GENRES:
+                raise ValueError(f"Unknown genre: {genre}")
+            if not isinstance(values, dict):
+                raise ValueError(f"The design for {genre} must be an object.")
+            full = video_appearance.validate(values, base)
+            genre_looks[genre] = {k: v for k, v in full.items() if v != base[k]}  # empty = use the default design
     stage_models = None
     if "local_models" in d:
         if not isinstance(d["local_models"], dict):
@@ -695,6 +710,10 @@ def apply_settings(d):
     narration = vs.narration_options(d["narration"]) if isinstance(d.get("narration"), dict) else None
     if video is not None:
         vs.APPEARANCE.update(video)
+    if genre_looks is not None:
+        vs.GENRE_APPEARANCE.update(genre_looks)
+        for genre in [g for g, v in vs.GENRE_APPEARANCE.items() if not v]:
+            del vs.GENRE_APPEARANCE[genre]
     if narration is not None:
         vs.NARRATION.update(narration)
     if d.get("backend") in ("api", "cli", "local", "hybrid"):
@@ -1020,11 +1039,13 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 ensure_idle()
                 apply_settings(d)
-                keys = ("backend", "local", "local_models", "narration", "video", "pass_mean", "premise_sim",
+                keys = ("backend", "local", "local_models", "narration", "video", "video_genres", "pass_mean", "premise_sim",
                         "samples_per_prompt", "workers", "models", "pairwise_rounds",
                         "pairwise_min_wins", "continuity", "engagement", "comment_bait")
                 current = settings()
-                app_config.save({key: current[key] for key in keys})
+                to_save = {key: current[key] for key in keys}
+                to_save["video_genres"] = {g: dict(vs.GENRE_APPEARANCE.get(g, {})) for g in se.GENRES}  # {} clears a saved design
+                app_config.save(to_save)
                 return self._json({"ok": True, "settings": settings()})
             return self._send(404, "Not found", "text/plain")
         except Exception as e:
@@ -1195,6 +1216,8 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
     <div><label for="vp-format">Frame</label><select id="vp-format"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
     <div><label for="vp-stage">Show</label><select id="vp-stage"><option value="title">Opening title</option><option value="captions">Story captions</option><option value="next_part">Next-part ending</option></select></div></div>
     <label for="vp-title">Sample title</label><textarea id="vp-title" rows="2" maxlength="300">My landlord charged rent for my houseplant.</textarea>
+   <div class="card"><h3>Design for</h3><select id="va-genre" aria-label="Which stories this design applies to"><option value="">All genres (default design)</option></select>
+    <p class="dim" id="va-genre-note">Pick a genre to give it its own card and captions. Genres without their own design use the default.</p></div>
     <label for="vp-caption">Sample caption</label><input id="vp-caption" maxlength="200" value="It was printed on a cushion.">
     <p class="dim">Sample text is for previewing your design. Rendered videos use each story’s actual title and narration.</p>
     <div class="row"><div><label for="vp-footage">Preview footage</label><select id="vp-footage"><option value="">Plain background</option></select></div><div><label for="vp-frame">Footage time (seconds)</label><input id="vp-frame" type="number" min="0" max="3600" value="1"></div></div>
@@ -1535,11 +1558,11 @@ async function checkReadiness(){
  if(c.fix){const fix=document.createElement('div');fix.textContent=c.fix;fix.style.overflowWrap='anywhere';row.append(fix)}return row}));
  }catch(e){$('setup-badge').textContent='Check failed';$('setup').open=true;$('ready-summary').textContent='Could not check setup: '+e.message}finally{btn.disabled=false}}
 $('ready-refresh').onclick=checkReadiness;$('ready-settings').onclick=()=>show('settings');
-let videoLoaded=false,videoDefaults={},videoKeys=[],videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0;
+let videoLoaded=false,videoBase={},videoGenres={},videoDefaults={},videoKeys=[],videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0;
 function videoValues(){const value={};for(const key of videoKeys){const el=$('va-'+key);if(!el)continue;value[key]=el.type==='checkbox'?el.checked:['range','number'].includes(el.type)?Number(el.value):el.value}return value}
 function setVideoValues(value){for(const [key,v] of Object.entries(value)){const el=$('va-'+key);if(el){if(el.type==='checkbox')el.checked=v;else el.value=v}}videoLabels()}
 function videoLabels(){document.querySelectorAll('[data-value]').forEach(el=>{const key=el.dataset.value,v=Number($('va-'+key).value);el.textContent=key.includes('scale')||key==='caption_outline'?v.toFixed(2)+'×':Math.round(v*100)+'%'})}
-async function loadVideo(){if(videoLoaded)return;try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);setVideoValues(s.video);for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));videoLoaded=true;queueVideoPreview();$('va-message').textContent='Saved designs apply to future renders. Existing videos keep their current appearance.'}catch(e){$('vp-message').textContent=e.message}}
+async function loadVideo(){if(videoLoaded)return;try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);videoBase=s.video;videoGenres=s.video_genres||{};for(const g of s.genres_list||[])$('va-genre').add(new Option(g+(videoGenres[g]?' · custom design':''),g));setVideoValues(s.video);for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));videoLoaded=true;queueVideoPreview();$('va-message').textContent='Saved designs apply to future renders. Existing videos keep their current appearance.'}catch(e){$('vp-message').textContent=e.message}}
 function queueVideoPreview(){videoLabels();previewRevision++;clearTimeout(previewTimer);previewTimer=setTimeout(renderVideoPreview,550);$('va-message').textContent='Unsaved changes. Save video design to use these settings in renders.'}
 async function renderVideoPreview(){if(!videoLoaded)return;if(previewBusy){previewDirty=true;return}previewBusy=true;previewDirty=false;const revision=previewRevision;$('vp-message').textContent='Rendering preview…';try{
  const r=await fetch('/api/video/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({video:videoValues(),format:$('vp-format').value,stage:$('vp-stage').value,title:$('vp-title').value,caption:$('vp-caption').value,footage:$('vp-footage').value,frame_at:Number($('vp-frame').value)})});
@@ -1549,8 +1572,11 @@ async function renderVideoPreview(){if(!videoLoaded)return;if(previewBusy){previ
 $('appearance-controls').addEventListener('input',e=>{if(e.target.id.startsWith('va-')||e.target.id.startsWith('vp-'))queueVideoPreview()});
 $('appearance-controls').addEventListener('change',e=>{if(e.target.tagName==='SELECT')queueVideoPreview()});
 $('vp-refresh').onclick=()=>{clearTimeout(previewTimer);renderVideoPreview()};
-$('va-reset').onclick=()=>{setVideoValues(videoDefaults);queueVideoPreview()};
-$('va-save').onclick=async()=>{try{await api('/api/settings',{video:videoValues()});$('va-message').textContent='Video design saved. It will be used the next time you render.'}catch(e){$('va-message').textContent=e.message}};
+function genreLabels(){for(const o of $('va-genre').options)if(o.value)o.textContent=o.value+(videoGenres[o.value]?' · custom design':'')}
+$('va-genre').onchange=()=>{const g=$('va-genre').value;setVideoValues({...videoBase,...(g?videoGenres[g]||{}:{})});$('va-reset').textContent=g?'Use the default design':'Reset design';
+ $('va-genre-note').textContent=g?(videoGenres[g]?`${g} has its own design. Changes here only affect ${g} stories.`:`${g} uses the default design. Save changes to give it its own.`):'Pick a genre to give it its own card and captions. Genres without their own design use the default.';queueVideoPreview();$('va-message').textContent='Showing the saved design. Edit it, then save.'};
+$('va-reset').onclick=()=>{const g=$('va-genre').value;setVideoValues(g?videoBase:videoDefaults);queueVideoPreview()};
+$('va-save').onclick=async()=>{try{const g=$('va-genre').value;const r=await api('/api/settings',g?{video_genres:{[g]:videoValues()}}:{video:videoValues()});videoBase=r.settings.video;videoGenres=r.settings.video_genres||{};genreLabels();$('va-message').textContent=g?`Design for ${g} saved (${videoGenres[g]?'custom':'same as the default'}). It will be used the next time you render.`:'Video design saved. It will be used the next time you render.'}catch(e){$('va-message').textContent=e.message}};
 $('vp-use-story').onclick=async()=>{if(!viewId){$('vp-message').textContent='Open a story in the Library first, then use this button.';return}try{const s=await api('/api/story?id='+viewId);$('vp-title').value=s.title.slice(0,300);$('vp-caption').value=s.body.split(/\s+/).slice(0,12).join(' ').slice(0,200);queueVideoPreview()}catch(e){$('vp-message').textContent=e.message}};
 
 let liveModel={},liveConnected=false;

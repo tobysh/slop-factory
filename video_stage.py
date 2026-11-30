@@ -55,6 +55,7 @@ are timed by estimate, which drifts a little on long stories. Install it for rea
 import argparse
 import copy
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -78,6 +79,41 @@ import naming
 import video_appearance
 
 APPEARANCE = video_appearance.validate(se.app_config.DEFAULTS.get("video", {}))
+# Per-genre overrides of APPEARANCE: genre -> only the settings that differ (e.g. a darker card for horror).
+GENRE_APPEARANCE = {g: video_appearance.validate(v, APPEARANCE)
+                    for g, v in se.app_config.DEFAULTS.get("video_genres", {}).items()
+                    if g in se.GENRES and isinstance(v, dict) and v}
+GENRE_APPEARANCE = {g: {k: v for k, v in full.items() if full[k] != APPEARANCE[k]} for g, full in GENRE_APPEARANCE.items()}
+
+
+def appearance_for(genre):
+    """The look for one genre: the default design with that genre's overrides on top."""
+    return video_appearance.validate(GENRE_APPEARANCE.get(genre) or {}, APPEARANCE)
+
+
+@contextlib.contextmanager
+def genre_look(genre, args):
+    """Render with a genre's own card/caption design. APPEARANCE is changed in place and restored afterwards.
+
+    Command-line flags win: an args value is only replaced while it still equals the default design's value."""
+    style = appearance_for(genre)
+    if style == APPEARANCE:
+        yield
+        return
+    saved, changed = dict(APPEARANCE), {}
+    for key in ("card", "card_name", "font", "title_secs", "read_title"):
+        if hasattr(args, key) and getattr(args, key) == saved[key]:
+            changed[key] = getattr(args, key)
+            setattr(args, key, style[key])
+    APPEARANCE.clear()
+    APPEARANCE.update(style)
+    try:
+        yield
+    finally:
+        APPEARANCE.clear()
+        APPEARANCE.update(saved)
+        for key, value in changed.items():
+            setattr(args, key, value)
 
 NARRATION = {
     "backend": os.environ.get("VIDEO_TTS", "kokoro" if local_tts.ready() else "edge"),
@@ -965,6 +1001,13 @@ def series_ass(words, W, H, args, title, title_seconds, total, next_part, speed,
     return text
 
 
+def _json_plain(value):
+    """numpy scalars (e.g. a np.bool_ from comparing a np.float64 duration) become plain Python values."""
+    if hasattr(value, "item"):
+        return value.item()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def write_video_meta(path, meta):
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(meta, indent=2, default=_json_plain), encoding="utf-8")
@@ -1001,13 +1044,6 @@ def make_series(sid, genre, title, body, imported, args, audio, words, source_st
         (work / "series.ass").write_text(ass, encoding="utf-8")
         mixed = work / "series.wav"
         sh(["ffmpeg", "-y", "-loglevel", "error", "-i", str(headline), "-i", str(audio),
-def _json_plain(value):
-    """numpy scalars (e.g. a np.bool_ from comparing a np.float64 duration) become plain Python values."""
-    if hasattr(value, "item"):
-        return value.item()
-    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
-
-
             "-filter_complex", f"[0:a]aresample=48000,asetpts=PTS-STARTPTS[h];"
             f"[1:a]atrim=start={start}:end={stop},aresample=48000,asetpts=PTS-STARTPTS[b];"
             "[h][b]concat=n=2:v=0:a=1[out]", "-map", "[out]", str(mixed)])
@@ -1038,8 +1074,8 @@ def _json_plain(value):
         out = root / item["file"]
         meta = {**base, **item, "file": out.name, "series_parts": outputs,
                 "upload_title": short_title(f"{title} — Part {item['part']}"),
-                "shorts_eligible": args.format == "vertical" and item["duration"] <= SHORTS_MAX,
-                "tiktok_rewards_eligible": item["duration"] >= TIKTOK_REWARDS_MIN,
+                "shorts_eligible": bool(args.format == "vertical" and item["duration"] <= SHORTS_MAX),
+                "tiktok_rewards_eligible": bool(item["duration"] >= TIKTOK_REWARDS_MIN),
                 "output_folder": str(root.relative_to(VIDEO_DIR)), "appearance": dict(APPEARANCE)}
         write_video_meta(out.with_suffix(".json"), meta)
     primary = root / outputs[0]["file"]
@@ -1055,6 +1091,17 @@ def _json_plain(value):
 
 
 def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_files, rng, envs=None) -> Path:
+    """Render one story using its genre's design (see GENRE_APPEARANCE)."""
+    con = open_video_db()
+    try:
+        row = con.execute("SELECT genre FROM stories WHERE id=?", (sid,)).fetchone()
+    finally:
+        con.close()
+    with genre_look(row[0] if row else "", args):
+        return _make_video(sid, args, enc_name, enc_args, footage, durs, music_files, rng, envs)
+
+
+def _make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_files, rng, envs=None) -> Path:
     con = open_video_db()
     row = con.execute("SELECT id, genre, title, body, scores FROM stories WHERE id=? AND status='approved'", (sid,)).fetchone()
     if not row:

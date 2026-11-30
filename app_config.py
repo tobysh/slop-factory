@@ -17,7 +17,7 @@ def load(path=None):
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a JSON object.")
-    for key in ("local", "local_models", "models", "narration", "video"):
+    for key in ("local", "local_models", "models", "narration", "video", "video_genres"):
         if key in data and not isinstance(data[key], dict):
             raise ValueError(f"{path}: {key} must be an object.")
     return data
