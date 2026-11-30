@@ -51,3 +51,36 @@ class EfficiencyTests(unittest.TestCase):
                 passed, _, _ = se.pairwise_gate('horror', {'body': 'Story'}, ['sample 1', 'sample 2'])
                 self.assertEqual(passed, expected)
                 self.assertEqual(judge.call_count, calls)
+
+
+class PromptOverheadTests(unittest.TestCase):
+    def test_sample_excerpt_keeps_the_opening_and_drops_post_noise(self):
+        text = "\n\n".join(["TLDR: boss fired me", "(EDIT: thanks for the gold)"]
+                           + [" ".join([f"p{i}"] * 100) for i in range(8)] + ["Edit x2: wow"])
+        out = se.sample_excerpt(text, limit=350)
+        self.assertNotIn("TLDR", out)
+        self.assertNotIn("EDIT", out)
+        self.assertNotIn("Edit x2", out)
+        self.assertTrue(out.startswith("p0"))
+        self.assertLessEqual(len(out.split()), 351)
+        self.assertTrue(out.endswith("[...]"))
+        self.assertEqual(se.sample_excerpt("A short sample.", limit=350), "A short sample.")
+
+    def test_write_prompt_uses_excerpts_not_whole_samples(self):
+        huge = "\n\n".join(" ".join([f"w{i}"] * 200) for i in range(15))   # a 3,000-word sample
+        with patch.object(se, 'ask_json', side_effect=RuntimeError('stop')) as ask:
+            with self.assertRaises(RuntimeError):
+                se.write_story('revenge', {'premise': 'p', 'twist': 't', 'hook': ''}, 500, samples=[huge])
+        user = ask.call_args.args[1]
+        self.assertNotIn("w5 w5", user)
+        self.assertIn("w0 w0", user)
+
+    def test_cli_replaces_agent_prompt_and_drops_tools(self):
+        reply = type('R', (), {'returncode': 0, 'stderr': '', 'stdout': json.dumps({'result': 'ok'})})()
+        with patch.object(se.subprocess, 'run', return_value=reply) as run:
+            se.ask_cli('You write stories.', 'Write one.', 'write')
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('--system-prompt') + 1], 'You write stories.')
+        self.assertEqual(command[command.index('--tools') + 1], '')
+        self.assertIn('--strict-mcp-config', command)
+        self.assertNotIn('You write stories.', run.call_args.kwargs['input'])

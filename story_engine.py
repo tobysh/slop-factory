@@ -101,6 +101,9 @@ CLI_TIMEOUT = int(os.environ.get("STORY_CLI_TIMEOUT", "600"))  # seconds per `cl
 # Style samples: put files like horror_1.txt, horror_2.txt, aita_1.txt in this folder.
 SAMPLES_DIR = Path(os.environ.get("STORY_SAMPLES", "samples"))
 SAMPLES_PER_PROMPT = int(os.environ.get("STORY_SAMPLES_PER_PROMPT", "2"))
+# Writers see only the opening of each style sample. Whole Reddit posts (often 2,000+ words with edits and
+# TL;DRs) made local write prompts fill the 16K context, so Ollama dropped the start of the prompt.
+SAMPLE_WORDS = int(os.environ.get("STORY_SAMPLE_WORDS", "350"))
 
 # Thinking depth per kind of call (API route only). Sonnet 5.5 thinks by default and the
 # thinking counts against max_tokens, so small calls use a low effort.
@@ -480,14 +483,19 @@ def ask_cli(system: str, user: str, stage="unknown") -> str:
     The prompt goes in on stdin (command-line arguments are limited to about 128 KB), and the
     command runs from an empty temp folder so Claude Code does not pick up project files."""
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # force login auth
-    prompt = f"{system}\n\n{user}\n\nReply with the requested output only. Do not use any tools."
-    model_audit.capture_usage(cli_prompt=prompt, cli_options={"output_format": "json", "tools_requested": False})
+    prompt = f"{user}\n\nReply with the requested output only."
+    # Replace Claude Code's own system prompt and drop its tools, MCP servers and skills: by default every
+    # call carried ~26K tokens of agent context (measured), far more than the story prompt itself.
+    lean = ["--system-prompt", system, "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
+            "--no-session-persistence"]
+    model_audit.capture_usage(cli_prompt=prompt, cli_options={"output_format": "json", "tools_requested": False,
+                                                              "lean_flags": lean[2:]})
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="storyengine_") as cwd:
         try:
             # Without --model, `claude -p` uses Claude Code's own default (often Opus), ignoring config.json.
             model = MODELS.get("write" if stage == "repair" else stage) or MODEL
-            r = subprocess.run(["claude", "-p", "--output-format", "json", "--model", model], input=prompt,
+            r = subprocess.run(["claude", "-p", "--output-format", "json", "--model", model, *lean], input=prompt,
                                capture_output=True, text=True,
                                timeout=CLI_TIMEOUT, env=env, cwd=cwd)
         except subprocess.TimeoutExpired as exc:
@@ -536,6 +544,12 @@ def ask_local(system, user, max_tokens, schema, stage):
             except Exception:
                 pass  # Preview failures must never discard a story.
     emit("start")
+    estimate = (len(system) + len(user)) / 3.2   # rough tokens; English prose runs ~3.5-4 characters per token
+    if estimate > LOCAL_CONTEXT * 0.7:
+        _warn_once(f"context_{stage}", f"The {stage} prompt is about {estimate:,.0f} tokens, most of the "
+                   f"{LOCAL_CONTEXT:,}-token local context. Ollama drops the start of prompts that do not fit and "
+                   "leaves little room for the answer. Lower STORY_SAMPLES_PER_PROMPT or STORY_SAMPLE_WORDS, or raise "
+                   "the context size in Settings.")
     streaming = {"on_chunk": lambda text: emit("delta", text=text), "cancelled": STOP.is_set} if observer else {}
     try:
         result = local_story.chat(LOCAL_URL, selected_model, LOCAL_CONTEXT, system, user,
@@ -875,6 +889,27 @@ def load_samples(genre: str) -> list[str]:
     return [t for _, t in sorted(found)]
 
 
+_SAMPLE_NOISE = re.compile(r"^\s*\(?\s*(?:edit|update|eta|tl;?\s*dr)\b[^\n]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def sample_excerpt(text: str, limit: int | None = None) -> str:
+    """The opening of a style sample: enough to show voice, hook and rhythm, without post edits or TL;DRs."""
+    limit = SAMPLE_WORDS if limit is None else limit
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", _SAMPLE_NOISE.sub("", text)) if p.strip()]
+    kept, count = [], 0
+    for para in paragraphs:
+        n = len(para.split())
+        if kept and count + n > limit:
+            break
+        kept.append(para)
+        count += n
+    excerpt = "\n\n".join(kept)
+    words = excerpt.split()
+    if len(words) > limit * 1.3:  # one enormous paragraph
+        excerpt = " ".join(words[:limit])
+    return excerpt + ("\n[...]" if len(excerpt.split()) < len(text.split()) * 0.95 else "")
+
+
 def pick_samples(samples: list[str], k: int) -> list[str]:
     return random.sample(samples, min(k, len(samples))) if samples else []
 
@@ -1126,7 +1161,7 @@ def write_long_story(genre: str, premise: dict, words: int, notes: str = "", bea
               "writing a long story one part at a time. Reply with JSON only.")
     examples = ""
     if samples:
-        joined = "\n\n".join(f"<example>\n{t}\n</example>" for t in samples)
+        joined = "\n\n".join(f"<example>\n{sample_excerpt(t)}\n</example>" for t in samples)
         examples = ("\nExample stories showing the desired voice (match the craft, never reuse plots, names or "
                     f"lines):\n{joined}\n")
     fix = f"\nThe previous draft was rejected. Avoid these problems:\n{notes}\n" if notes else ""
@@ -1262,9 +1297,9 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
         revise = f"\nThis is a REWRITE. Previous draft:\n{previous}\nFix these problems:\n{notes}\n"
     examples = ""
     if samples:
-        joined = "\n\n".join(f"<example>\n{t}\n</example>" for t in samples)
+        joined = "\n\n".join(f"<example>\n{sample_excerpt(t)}\n</example>" for t in samples)
         examples = (
-            "\nBelow are example stories showing the desired voice, pacing and level of detail. "
+            "\nBelow are the openings of example stories showing the desired voice, pacing and level of detail. "
             "Match their craft and tone, but do NOT reuse their plots, characters, settings, lines "
             "or distinctive phrases. Their length is not the target; use the length rule below.\n"
             f"{joined}\n"
