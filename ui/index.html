@@ -151,6 +151,7 @@
  </div>
  <div class="card flush">
   <div class="table-tools"><div class="chips" id="up-filters" role="group" aria-label="Filter uploads"></div><span class="spacer"></span>
+   <div class="up-tools"><select id="up-genre" aria-label="Genre"></select><label class="up-min">Min score <input type="number" id="up-min" min="0" max="10" step="0.5" placeholder="any"></label><select id="up-sort" aria-label="Sort"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="score">Highest score</option></select></div>
    <div class="bulk hidden" id="up-bulk"><span id="up-selected"></span><button class="btn sm primary" data-bulk="approved">Approve</button><button class="btn sm secondary" data-bulk="skipped">Skip</button><button class="btn sm ghost" data-bulk="review">Back to review</button></div></div>
   <div class="table-wrap"><table class="table"><thead><tr><th class="cb"><input type="checkbox" id="up-all" aria-label="Select all"></th><th>Video</th><th>Length</th><th>Status</th><th></th></tr></thead><tbody id="up-rows"></tbody></table></div>
   <div class="empty hidden" id="up-empty"></div>

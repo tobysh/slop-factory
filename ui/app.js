@@ -468,7 +468,11 @@ $('iadd').onclick=()=>importStory(true,$('iadd'));$('iaddonly').onclick=()=>impo
 /* ================================================================ publish */
 const UP_FILTERS=[['review','Needs review'],['approved','Approved'],['failed','Failed'],['uploaded','Uploaded'],['skipped','Skipped'],['all','All']];
 const UP_CHIPS={review:['info','Needs review'],approved:['acc','Approved'],uploaded:['ok','Uploaded'],failed:['bad','Failed'],skipped:['','Skipped']};
-let upFilter=null;const upSel=new Set();
+let upFilter=null,upGenre='',upMin=null,upSort='new',upPreview=null;const upSel=new Set();
+function upVisible(items,status,genre,min,sort){
+ const out=items.filter(i=>(status==='all'||i.status===status)&&(!genre||i.genre===genre)&&(min==null||(i.model_mean!=null&&i.model_mean>=min)));
+ return out.sort((a,b)=>sort==='old'?a.id-b.id:sort==='score'?(b.model_mean??-1)-(a.model_mean??-1)||b.id-a.id:b.id-a.id);
+}
 async function loadUploads(){
  try{state.uploads=await api('/api/uploads');renderUploads();renderGlance();$('up-run').disabled=!!(state.job&&state.job.running)||!dueCount()}
  catch(e){$('up-setup').textContent='Could not load the upload queue: '+e.message;$('up-setup').classList.remove('hidden')}
@@ -486,23 +490,29 @@ function renderUploads(){
    .map(([k,v])=>h('div',{},h('span',{text:k}),h('strong',{text:v}))));
  $('up-run').textContent=due?`Upload ${plural(due,'due video')}`:'Nothing due to upload';
  $('up-filters').replaceChildren(...UP_FILTERS.map(([k,l])=>h('button',{type:'button','aria-pressed':String(k===upFilter),dataset:{f:k}},l,h('b',{text:count(k)}))));
- const items=u.items.filter(i=>upFilter==='all'||i.status===upFilter);
+ const genres=[...new Set(u.items.map(i=>i.genre).filter(Boolean))].sort();
+ if(upGenre&&!genres.includes(upGenre))upGenre='';
+ $('up-genre').replaceChildren(h('option',{value:'',text:'All genres'}),...genres.map(g=>h('option',{value:g,text:g})));$('up-genre').value=upGenre;
+ const items=upVisible(u.items,upFilter,upGenre,upMin,upSort);
+ if(upPreview!=null&&!items.some(i=>i.id===upPreview))upPreview=null;
  for(const id of [...upSel])if(!items.some(i=>i.id===id))upSel.delete(id);
  $('up-empty').textContent=u.items.length?'Nothing in this list.':'No rendered videos yet. Render videos and they appear here for review.';
  $('up-empty').classList.toggle('hidden',items.length>0);
- $('up-rows').replaceChildren(...items.map(i=>{
+ $('up-rows').replaceChildren(...items.flatMap(i=>{
   const [cc,cl]=UP_CHIPS[i.status]||['',i.status];
   const btn=(label,status,cls='ghost')=>h('button',{class:'btn sm '+cls,text:label,onclick:()=>setUploads([i.id],status)});
   const actions=i.status==='review'?[btn('Approve','approved','primary'),btn('Skip','skipped')]:i.status==='approved'?[btn('Back to review','review')]
    :i.status==='failed'?[btn('Retry','approved','secondary'),btn('Skip','skipped')]:i.status==='skipped'?[btn('Restore','review')]
    :i.remote_id?[h('a',{class:'btn sm ghost',href:'https://youtube.com/watch?v='+encodeURIComponent(i.remote_id),target:'_blank',rel:'noopener',text:'Open on YouTube ↗'})]:[];
   const cb=h('input',{type:'checkbox','aria-label':'Select '+i.title,checked:upSel.has(i.id),disabled:i.status==='uploaded',onchange:e=>{e.target.checked?upSel.add(i.id):upSel.delete(i.id);renderBulk()}});
-  return h('tr',{},h('td',{class:'cb'},cb),
-   h('td',{},h('a',{class:'t-title',href:`#/library/${i.id}`,text:i.title}),h('div',{class:'t-sub',text:[`#${i.id}`,i.genre,i.upload_title&&i.upload_title!==i.title?`Upload title: ${i.upload_title}`:null].filter(Boolean).join(' · ')}),
+  const pv=h('button',{type:'button',class:'btn sm ghost',text:upPreview===i.id?'Hide preview':'Preview','aria-expanded':String(upPreview===i.id),onclick:()=>{upPreview=upPreview===i.id?null:i.id;renderUploads()}});
+  const row=h('tr',{},h('td',{class:'cb'},cb),
+   h('td',{},h('a',{class:'t-title',href:`#/library/${i.id}`,text:i.title}),h('div',{class:'t-sub',text:[`#${i.id}`,i.genre,i.model_mean!=null?`score ${i.model_mean}`:null,i.upload_title&&i.upload_title!==i.title?`Upload title: ${i.upload_title}`:null].filter(Boolean).join(' · ')}),
     i.error?h('div',{class:'t-err',text:`${i.error} (attempt ${i.attempts} of ${u.max_attempts})`}):null),
    h('td',{class:'num',text:i.duration?clock(i.duration):'—'}),
    h('td',{},h('span',{class:'chip '+cc,text:cl})),
-   h('td',{class:'row-actions'},actions));
+   h('td',{class:'row-actions'},pv,...actions));
+  return upPreview===i.id?[row,h('tr',{class:'up-preview'},h('td'),h('td',{colspan:4},h('video',{controls:true,preload:'none',src:`/api/video?id=${i.id}`})))]:[row];
  }));
  $('up-all').checked=items.length>0&&items.filter(i=>i.status!=='uploaded').every(i=>upSel.has(i.id));
  renderBulk();
@@ -515,7 +525,10 @@ async function setUploads(ids,status){
  catch(e){fail(e)}
 }
 $('up-filters').onclick=e=>{const b=e.target.closest('[data-f]');if(b){upFilter=b.dataset.f;upSel.clear();renderUploads()}};
-$('up-all').onchange=e=>{const items=state.uploads.items.filter(i=>(upFilter==='all'||i.status===upFilter)&&i.status!=='uploaded');items.forEach(i=>e.target.checked?upSel.add(i.id):upSel.delete(i.id));renderUploads()};
+$('up-genre').onchange=e=>{upGenre=e.target.value;renderUploads()};
+$('up-min').oninput=e=>{const v=parseFloat(e.target.value);upMin=Number.isFinite(v)?v:null;renderUploads()};
+$('up-sort').onchange=e=>{upSort=e.target.value;renderUploads()};
+$('up-all').onchange=e=>{const items=upVisible(state.uploads.items,upFilter,upGenre,upMin,upSort).filter(i=>i.status!=='uploaded');items.forEach(i=>e.target.checked?upSel.add(i.id):upSel.delete(i.id));renderUploads()};
 $('up-bulk').onclick=e=>{const b=e.target.closest('[data-bulk]');if(b)setUploads([...upSel],b.dataset.bulk)};
 $('up-run').onclick=()=>busy($('up-run'),async()=>{try{await api('/api/uploads/run',{});toast('Uploading. Progress is in the sidebar.','ok');pollJob()}catch(e){fail(e)}});
 
