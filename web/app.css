@@ -1,0 +1,59 @@
+/* App shell: sidebar on wide screens, icon rail on medium, bottom bar on phones. */
+.shell{display:grid;grid-template-columns:var(--sidebar) minmax(0,1fr);min-height:100dvh;transition:grid-template-columns .2s}
+.shell.collapsed{grid-template-columns:var(--sidebar-collapsed) minmax(0,1fr)}
+.sidebar{position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;gap:var(--space-4);padding:var(--space-4) var(--space-3);background:var(--panel);border-right:1px solid var(--line);overflow-y:auto}
+.brand{display:flex;align-items:center;gap:var(--space-3);font-weight:700;padding:0 var(--space-2);min-height:var(--target)}
+.brand-mark{width:20px;height:20px;border-radius:5px;background:var(--signal);flex:none}
+.nav{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-1)}
+.nav a{display:flex;align-items:center;gap:var(--space-3);min-height:var(--target);padding:0 var(--space-3);border-radius:var(--radius);color:var(--dim);text-decoration:none;font-weight:600;position:relative}
+.nav a:hover{background:var(--raised);color:var(--text)}
+.nav a[aria-current="page"]{background:var(--raised);color:var(--text);box-shadow:inset 3px 0 0 var(--signal)}
+.nav svg{width:20px;height:20px;flex:none}
+.nav .badge{margin-left:auto;min-width:22px;padding:0 6px;border-radius:999px;background:var(--attention);color:var(--bg);font-size:var(--text-s);font-weight:700;text-align:center}
+.sidebar-foot{margin-top:auto;display:flex;flex-direction:column;gap:var(--space-3)}
+.run{display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-3);background:var(--raised);border:1px solid var(--line);border-radius:var(--radius)}
+.run-text{font-size:var(--text-s)}
+.tools{display:flex;gap:var(--space-2);justify-content:space-between}
+main{padding:var(--space-6) var(--space-6) var(--space-7);max-width:1100px;width:100%;scroll-padding:var(--space-6)}
+main:focus,#view-title:focus{outline:none}
+#view-title{margin-bottom:var(--space-5)}
+.page-lead{color:var(--dim);max-width:62ch}
+.filters{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:end;margin-bottom:var(--space-4)}
+.filters>div{flex:1 1 180px}
+.subnav{display:flex;gap:var(--space-2);flex-wrap:wrap;margin-bottom:var(--space-5)}
+.subnav a{display:inline-flex;align-items:center;min-height:var(--target);padding:0 var(--space-4);border:1px solid var(--edge);border-radius:999px;color:var(--text);text-decoration:none}
+.subnav a[aria-current="page"]{background:var(--signal);color:var(--on-signal);border-color:var(--signal)}
+
+/* collapsed rail (set by the button, and automatic on medium screens) */
+.shell.collapsed .brand-name,.shell.collapsed .nav .label,.shell.collapsed .run-text,.shell.collapsed #theme .label{display:none}
+.shell.collapsed .nav .badge{position:absolute;top:2px;right:2px;margin:0}
+.shell.collapsed .run{padding:var(--space-2)}
+.shell.collapsed .tools{flex-direction:column}
+@media (max-width:1000px){.shell:not(.expanded){grid-template-columns:var(--sidebar-collapsed) minmax(0,1fr)}
+  .shell:not(.expanded) .brand-name,.shell:not(.expanded) .nav .label,.shell:not(.expanded) .run-text,.shell:not(.expanded) #theme .label{display:none}
+  .shell:not(.expanded) .nav .badge{position:absolute;top:2px;right:2px;margin:0}
+  .shell:not(.expanded) .tools{flex-direction:column}}
+
+/* phones: bottom bar, run strip above it, content reflows to one column */
+@media (max-width:640px){
+  .shell,.shell.collapsed,.shell:not(.expanded){display:block}
+  .sidebar{position:fixed;inset:auto 0 0 0;height:auto;z-index:40;flex-direction:column;gap:0;padding:0;border-right:0;border-top:1px solid var(--line);overflow:visible}
+  .brand,.tools{display:none}
+  .sidebar-foot{margin:0;order:-1}
+  .run{flex-direction:row;align-items:center;border-radius:0;border-width:0 0 1px}
+  .run-text{flex:1}.run .progress{flex:0 0 72px}
+  .nav{flex-direction:row;justify-content:space-around;padding-bottom:env(safe-area-inset-bottom)}
+  .nav li{flex:1}
+  .nav a{flex-direction:column;justify-content:center;gap:2px;padding:var(--space-2) 0;min-height:56px;font-size:var(--text-s);text-align:center}
+  .shell .nav .label{display:inline!important}
+  .shell .run-text{display:block!important}
+  .nav a[aria-current="page"]{box-shadow:inset 0 3px 0 var(--signal)}
+  .nav .badge{position:absolute!important;top:4px;right:calc(50% - 26px);margin:0!important}
+  main{padding:var(--space-5) var(--space-4) 150px;scroll-padding-bottom:150px}
+  h1{font-size:var(--text-xl)}
+  .clip{grid-template-columns:56px minmax(0,1fr)}
+  .poster{width:56px}
+  .clip-end{grid-column:2;flex-direction:row;align-items:center;flex-wrap:wrap}
+  #toasts{left:var(--space-4);right:var(--space-4);bottom:132px;max-width:none}
+}
+/* 400% zoom and large text: nothing has a fixed height, so content reflows instead of clipping */

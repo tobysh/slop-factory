@@ -30,7 +30,7 @@ import tempfile
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import admin
 import app_config
@@ -301,9 +301,13 @@ def import_video_options(data):
             "split_minutes": minutes, "fit_to_short": mode == "single" and allow_extra}
 
 
+def queue_view_unlocked():
+    return [{"id": s["id"], "kind": s["kind"], "label": s["label"]} for s in QUEUE]
+
+
 def queue_view():
     with JOB_LOCK:
-        return [{"id": s["id"], "kind": s["kind"], "label": s["label"]} for s in QUEUE]
+        return queue_view_unlocked()
 
 
 def remove_queued(job_id):
@@ -616,6 +620,42 @@ def add_sample(genre, text):
     return name
 
 
+WEB_DIR = Path(__file__).resolve().parent / "web"
+STATIC_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2", ".svg": "image/svg+xml",
+                ".txt": "text/plain; charset=utf-8", ".json": "application/json", ".ico": "image/x-icon", ".png": "image/png"}
+
+
+def static_file(rel, root=None):
+    """The file under web/ for a URL path like 'js/app.js', or None. Never leaves web/, never follows a symlink,
+    and serves only known file types, so a request cannot read anything else on the machine."""
+    root = Path(root or WEB_DIR).resolve()
+    rel = unquote(rel or "").lstrip("/") or "index.html"
+    if "\\" in rel or "\0" in rel or any(part in ("", ".", "..") or part.startswith(".") for part in rel.split("/")):
+        return None
+    path = root
+    for part in rel.split("/"):  # check each step, so a symlinked folder is refused too
+        path = path / part
+        if path.is_symlink():
+            return None
+    try:
+        resolved = path.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_file() or resolved.suffix.lower() not in STATIC_TYPES:
+        return None
+    return resolved
+
+
+def run_state():
+    """Just enough for the run indicator on every page: the job, the queue and the live counts."""
+    with JOB_LOCK:
+        job = dict(JOB)
+        queue = queue_view_unlocked()
+    return {"job": job, "queue": queue, "counts": dict(LOG.counts)}
+
+
 def settings():
     return {
         "backend": se.BACKEND,
@@ -851,8 +891,24 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
-            if u.path == "/":
+            if u.path in ("/", "/legacy"):
                 return self._send(200, PAGE, "text/html")
+            if u.path == "/app":
+                return self._send(301, "", "text/plain", {"Location": "/app/"})
+            if u.path.startswith("/app/"):
+                found = static_file(u.path[len("/app/"):])
+                if not found:
+                    return self._send(404, "Not found", "text/plain")
+                data = found.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", STATIC_TYPES[found.suffix.lower()])
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                return self.wfile.write(data)
+            if u.path == "/api/run":
+                return self._json(run_state())
             if u.path == "/api/live":
                 return self._live_output()
             if u.path == "/api/model-logs.zip":

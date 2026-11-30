@@ -1,0 +1,42 @@
+/* Design tokens: every colour, size and spacing value the interface uses. Contrast is enforced by
+   scripts/check_contrast.py (run by the test suite), so edit colours here and run the tests. */
+@font-face{font-family:"Instrument Sans";src:url("fonts/instrument-sans-latin-wght-normal.woff2") format("woff2");font-weight:400 700;font-style:normal;font-display:swap}
+@font-face{font-family:"Source Serif 4";src:url("fonts/source-serif-4-latin-wght-normal.woff2") format("woff2");font-weight:200 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Source Serif 4";src:url("fonts/source-serif-4-latin-wght-italic.woff2") format("woff2");font-weight:200 900;font-style:italic;font-display:swap}
+
+:root{
+  color-scheme:dark;
+  /* surfaces */
+  --bg:#15181e;--panel:#1c2028;--raised:#252a34;
+  /* decoration only (dividers): never use for the edge of a control */
+  --line:#2f3541;
+  /* control edge: borders of inputs and buttons, 3:1 or better on every surface */
+  --edge:#7a8397;
+  --text:#eceef2;--dim:#aab2c0;
+  /* signal: links, selection, focus ring and the primary button */
+  --signal:#8fa8ff;--on-signal:#0e1220;
+  /* status roles, each paired with a shape and a label in the UI */
+  --ready:#62d3a4;--attention:#f3b94d;--problem:#ff8585;
+
+  --font-ui:"Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-read:"Source Serif 4",Georgia,"Times New Roman",serif;
+  --text-s:13px;--text-m:14px;--text-l:16px;--text-xl:20px;--text-2xl:28px;
+  --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--space-7:48px;
+  --radius:8px;--target:44px;--sidebar:240px;--sidebar-collapsed:68px;
+  --focus-ring:2px solid var(--signal);
+}
+/* light theme: follows the system unless the person picks one (data-theme on <html>) */
+@media (prefers-color-scheme:light){
+  :root:not([data-theme="dark"]){
+    color-scheme:light;
+    --bg:#f6f7f9;--panel:#eceff3;--raised:#ffffff;--line:#d5dae2;--edge:#69718a;
+    --text:#14171c;--dim:#4a5262;--signal:#3a4fcf;--on-signal:#ffffff;
+    --ready:#0b6e47;--attention:#7d5200;--problem:#b3261e;
+  }
+}
+:root[data-theme="light"]{
+  color-scheme:light;
+  --bg:#f6f7f9;--panel:#eceff3;--raised:#ffffff;--line:#d5dae2;--edge:#69718a;
+  --text:#14171c;--dim:#4a5262;--signal:#3a4fcf;--on-signal:#ffffff;
+  --ready:#0b6e47;--attention:#7d5200;--problem:#b3261e;
+}
