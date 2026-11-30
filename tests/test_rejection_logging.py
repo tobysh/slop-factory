@@ -34,9 +34,9 @@ class RejectionLoggingTests(unittest.TestCase):
             stack.enter_context(patch.object(se, 'load_samples', return_value=[]))
             stack.enter_context(patch.object(se, 'propose_premises', side_effect=premises))
             stack.enter_context(patch.object(se, 'write_story', side_effect=[short, full, full]))
-            stack.enter_context(patch.object(se, 'repair_story', return_value=full))  # continuity -> targeted repair
-            stack.enter_context(patch.object(se, 'check_continuity', side_effect=[['The key changes hands without explanation.'], []]))
-            stack.enter_context(patch.object(se, 'score_story', return_value=scores))
+            stack.enter_context(patch.object(se, 'repair_story', return_value=full))  # score -> targeted repair
+            stack.enter_context(patch.object(se, 'check_continuity', side_effect=[['The key changes hands without explanation.']]))
+            stack.enter_context(patch.object(se, 'score_story', side_effect=[scores, dict(scores, voice=8)]))
             stack.enter_context(patch.object(se, 'CONTINUITY_CHECK', True))
             stack.enter_context(patch.object(se, 'MAX_REWRITES', 2))
             stack.enter_context(patch.object(se, 'PASS_MIN', 5))
@@ -54,13 +54,14 @@ class RejectionLoggingTests(unittest.TestCase):
         text = output.getvalue()
         self.assertIn('draft 1/3 | wrong length:', text)
         self.assertIn('platform limit 62-176 seconds', text)
-        self.assertIn('draft 2/3 | continuity:', text)
+        self.assertIn('draft 2/3 | scored too low:', text)
+        self.assertIn('draft 3/3 | continuity:', text)
         self.assertIn('The key changes hands without explanation.', text)
         self.assertIn('scores below minimum 5: voice=4', text)
         self.assertIn('Dialogue does not identify the speaker.', text)
         drop = next(line for line in text.splitlines() if line.startswith('[drop]'))
         self.assertIn('exhausted 3 drafts', drop)
-        self.assertIn('wrong length -> continuity -> scored too low', drop)
+        self.assertIn('wrong length -> scored too low -> continuity', drop)
         self.assertIn('final reason:', drop)
 
     def test_policy_and_average_failure_are_explicit(self):

@@ -116,12 +116,14 @@ PREMISE_SIM_MAX = float(os.environ.get("STORY_PREMISE_SIM") or app_config.DEFAUL
 STORY_SIM_MAX = 0.88      # reject written story if too similar to a past story
 NGRAM_OVERLAP_MAX = 0.10  # reject if this fraction of a story's phrases is copied from ONE earlier story
 NGRAM_COMMON_DF = 3       # phrases found in more than this many stories are stock phrases and are ignored
-RECENT_PREMISES_IN_PROMPT = 40
+RECENT_PREMISES_IN_PROMPT = 25   # the embedding filter catches repeats, so a long list only costs tokens
 PREMISE_BATCH_MAX = 10    # premises requested per call, however large --count is
 PASS_MEAN = float(os.environ.get("STORY_PASS_MEAN") or app_config.DEFAULTS.get("pass_mean", 7.0))           # mean rubric score needed
 PASS_MIN = 5              # no single score may be below this
 # Local models get more drafts and repairs, but the same quality bar.
-LOCAL_EXTRA_DRAFTS = 2
+LOCAL_EXTRA_DRAFTS = int(os.environ.get("STORY_LOCAL_EXTRA_DRAFTS", "0"))  # measured: drafts 4-5 approved 5 of ~600; rewrites gain +0.05 on average
+DROP_MEAN = float(os.environ.get("STORY_DROP_MEAN", "5.5"))  # a scored draft below this mean is not worth another draft (none approved started lower than 5.7)
+DROP_PLOT_SCORE = 3       # twist or structure at/below this means the premise itself is broken, which rewrites repeat
 LOCAL_REPAIR_LIMIT = 2    # times each kind of targeted repair may be used per story
 PAIRWISE_ROUNDS = int(os.environ.get("STORY_PAIRWISE_ROUNDS", "2"))      # head-to-head judgings vs your samples (0 = off)
 PAIRWISE_MIN_WINS = int(os.environ.get("STORY_PAIRWISE_MIN_WINS", "1"))  # wins needed out of those rounds
@@ -285,15 +287,10 @@ STORY_CRAFT = """- Build around a consequential conflict: make clear what the na
 - Keep a clear causal thread: establish who is present, what they want, and where the scene is.
   Bridge changes of time and place with a short concrete transition. Each paragraph should follow
   from the last; reveal enough context to understand the conflict before adding another twist.
-- Write for one narrator reading aloud in connected, conversational sentences. Short impact lines
-  are occasional emphasis, not the default rhythm. Do not introduce characters with detached age,
-  occupation, date or location fragments: attach background facts to a subject and verb, and make
-  their relationship to the surrounding action clear. Combine a character's age, occupation and
-  relevant history into a natural sentence with a clear subject and verb instead of separate facts.
-  Keep only background facts that matter. Avoid note-like introductions and chains of fragments;
-  check that each sentence leads naturally into the next when read aloud. Use commas and full stops for phrasing, questions
-  for questions, and a new paragraph for speaker changes or a major emotional turn. Avoid repeated
-  ellipses, all-caps emphasis, nested quotes and long speeches with no reactions.
+- Write for one narrator reading aloud in connected, conversational sentences. Weave age, job and
+  background into sentences with a subject and verb, never note-like fragments, and keep only facts that
+  matter. Short impact lines are occasional emphasis. New paragraph for speaker changes or emotional turns.
+  Avoid repeated ellipses, all-caps emphasis, nested quotes and long speeches with no reactions.
 - Let the narrator react between exchanges so the listener understands why a line matters.
 - Deliver resolution, not just a last-second reveal. By the end the listener must understand what
   happened, why the central character did it, and how the main clues connect. Establish the motive
@@ -852,7 +849,9 @@ PREMISE_MOVES = ["a public humiliation", "a stolen idea or credit", "a lie that 
     "an unfair accusation", "a betrayal of trust", "being locked out or excluded", "a cruel prank",
     "sabotage of something the narrator built", "a disinherited or ignored person", "a rule bent for favourites"]
 PREMISE_BANNED = ("Do NOT build a premise around a demanded fee, surcharge, permit, deposit, ransom or hostage-for-money "
-                  "scheme: the library is full of those.")
+                  "scheme: the library is full of those. "
+                  "If the twist rests on a legal or contract technicality, state the mechanism in one plain sentence and "
+                  "make sure it is internally consistent: judges mark broken legal logic as a plot failure.")
 
 
 def variety_seeds(genre, n):
@@ -1367,7 +1366,8 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
     minutes = words / WPM
     revise = ""
     if previous:
-        revise = f"\nThis is a REWRITE. Previous draft:\n{previous}\nFix these problems:\n{notes}\n"
+        revise = (f"\nThis is a REWRITE. Previous draft:\n{previous}\nFix these problems:\n{notes}\n"
+                  "Do not reuse the previous opening sentence or its wording: find a different, stronger first moment.\n")
     examples = ""
     if samples:
         joined = "\n\n".join(f"<example>\n{sample_excerpt(t)}\n</example>" for t in samples)
@@ -1480,6 +1480,17 @@ def hook_fixable(scores):
         return False
     values = [8 if k == "hook" else n[k] for k in keys]
     return sum(values) / len(values) >= PASS_MEAN
+
+
+def premise_unsalvageable(scores):
+    """A draft so weak (or with a broken plot mechanism) that rewrites would only repeat the same flaw."""
+    n = normalise_scores(scores)
+    keys = SCORE_KEYS + (["structure"] if "structure" in n else [])
+    vals = [n[k] for k in keys]
+    if any(v is None for v in vals):
+        return False
+    plot = [n[k] for k in ("twist", "structure") if n.get(k) is not None]
+    return sum(vals) / len(vals) < DROP_MEAN or (bool(plot) and min(plot) <= DROP_PLOT_SCORE)
 
 
 def worth_repairing(scores):
@@ -1991,8 +2002,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     else:
                         story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity",
                                              shorten=repair_kind == "length" and len(story["body"].split()) > length_bounds(words, story["title"])[1])
-                    # A continuity verdict or an opening-only edit of a draft that already passed continuity needs no recheck.
-                    skip_continuity = repair_kind in ("continuity", "score_hook")
+                    # A continuity repair was already judged by the writer. Other repairs happen before continuity first runs.
+                    skip_continuity = repair_kind == "continuity"
                 except (LLMError, ValueError) as exc:
                     print(f"[repair] Could not apply edits: {exc}; falling back to rewrite")
                     if STOP.is_set():
@@ -2044,16 +2055,6 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 explain_rejection(dup[0], notes)
                 continue
 
-            if CONTINUITY_CHECK and not skip_continuity:
-                print(f"[stage] Checking continuity | {story['title']}")
-                issues = check_continuity(story, genre)
-                if issues:
-                    notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
-                    repair_pending, repair_kind = repair_used.count("continuity") < repair_limit and draft < max_drafts, "continuity"
-                    reject("continuity", p, p_vec, story, {"continuity_issues": issues}, s_vec, feedback=notes)
-                    explain_rejection("continuity", notes)
-                    continue
-
             print(f"[stage] Scoring draft {draft}/{max_drafts} | {story['title']}")
             scores = score_story(story, words, genre)
             if not passes(scores):
@@ -2067,9 +2068,26 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 else:
                     repair_pending = repair_used.count("score") < repair_limit and draft < max_drafts and worth_repairing(scores)
                     repair_kind = "score"
+                if premise_unsalvageable(scores):
+                    repair_pending = False
+                    detail += " | premise not worth more drafts"
+                    reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
+                    explain_rejection("scored_too_low", detail)
+                    break
                 reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
                 explain_rejection("scored_too_low", detail)
                 continue
+
+            # Continuity runs only on drafts that already score well: it was ~90% wasted on drafts rejected anyway.
+            if CONTINUITY_CHECK and not skip_continuity:
+                print(f"[stage] Checking continuity | {story['title']}")
+                issues = check_continuity(story, genre)
+                if issues:
+                    notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
+                    repair_pending, repair_kind = repair_used.count("continuity") < repair_limit and draft < max_drafts, "continuity"
+                    reject("continuity", p, p_vec, story, {"continuity_issues": issues}, s_vec, feedback=notes)
+                    explain_rejection("continuity", notes)
+                    continue
 
             ok, tally, why = pairwise_gate(genre, story, samples)
             if tally:
@@ -2108,7 +2126,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         history = " -> ".join(reason.replace("_", " ") for reason, _ in rejection_history)
         final_reason = " ".join(rejection_history[-1][1].split()) if rejection_history else "No usable draft."
         label = " ".join(p["premise"].split())
-        print(f"[drop] {label} | exhausted {max_drafts} drafts | "
+        print(f"[drop] {label} | " + (f"exhausted {max_drafts} drafts" if len(rejection_history) >= max_drafts
+                                        else f"stopped after {len(rejection_history)} of {max_drafts} drafts") + " | "
               f"rejections: {history} | final reason: {final_reason}")
         return False
 

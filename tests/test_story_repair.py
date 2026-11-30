@@ -67,6 +67,6 @@ class StoryRepairTests(unittest.TestCase):
             writer.assert_called_once()
             repair.assert_called_once()
             self.assertEqual(scorer.call_count, 2)
-            self.assertEqual(continuity.call_count, 2)
+            self.assertEqual(continuity.call_count, 1)  # only drafts that pass scoring are checked
             with contextlib.closing(sqlite3.connect(path)) as db:
                 self.assertEqual(db.execute("SELECT body FROM stories WHERE status='approved'").fetchone()[0], repaired['body'])
