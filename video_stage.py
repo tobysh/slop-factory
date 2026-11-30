@@ -652,7 +652,7 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None, regions
     `regions`, if given, is filled with the (x, y, w, h) box of each part in the PNG, for the clickable preview."""
     regions = {} if regions is None else regions
     try:
-        from PIL import Image, ImageDraw, ImageFilter, ImageFont
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
     except ImportError:
         return None
     style = APPEARANCE if appearance is None else appearance
@@ -704,6 +704,20 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None, regions
     ImageDraw.Draw(panel).rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius,
                                             fill=video_appearance.rgba(style["card_background"], style["card_opacity"]))
     img = Image.alpha_composite(img, panel)
+    backdrop = graphic_file(style["card_image"])
+    if backdrop:   # a picture behind the card's text, cropped to fill it, inside the same rounded corners
+        try:
+            from PIL import ImageOps
+            with Image.open(backdrop) as src:
+                pic = ImageOps.fit(src.convert("RGBA"), (cw, ch), Image.LANCZOS)
+            shape = Image.new("L", (cw, ch), 0)
+            ImageDraw.Draw(shape).rounded_rectangle((0, 0, cw - 1, ch - 1), radius, fill=round(255 * style["card_opacity"]))
+            pic.putalpha(ImageChops.multiply(pic.getchannel("A"), shape))
+            layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+            layer.paste(pic, (x0, y0))
+            img = Image.alpha_composite(img, layer)
+        except Exception as e:   # a broken image must not stop the render: the plain card is used
+            print(f"  [warn] card background {backdrop.name} could not be used: {e}")
     d = ImageDraw.Draw(img)
     if style["card_border_width"]:
         d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius, outline=style["card_border_color"],
@@ -960,7 +974,12 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
     fit = video_appearance.footage_fit(W, H, crop_x, style)
     fc = [f"[{i}:v]{fit},fps={FPS},format=yuv420p[v{i}]" for i in range(n)]
     look = video_appearance.footage_look(style)   # applied once after the cuts are joined
-    fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + (f",{look}" if look else "") + "[vc]")
+    cuts, at = [], 0.0
+    for _, _, length in segs[:-1]:
+        at += length
+        cuts.append(at)
+    after = ",".join(x for x in (look, video_appearance.cut_filters(style, cuts)) if x)
+    fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + (f",{after}" if after else "") + "[vc]")
     if card:
         ci = n + (2 if music else 1)
         fades = []
@@ -975,9 +994,10 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
         last = "vc"
     if graphic:   # under the captions, over the card
         fc.append(video_appearance.graphic_filters(style, W, gi))
-        fc.append(f"[{last}][gr]{video_appearance.graphic_overlay(style)}[vg]")
+        fc.append(f"[{last}][gr]{video_appearance.graphic_overlay(style, card_end if card else 0.0)}[vg]")
         last = "vg"
-    fc.append(f"[{last}]ass={ass_name}[vout]")
+    fades = video_appearance.video_fades(style, total)
+    fc.append(f"[{last}]ass={ass_name}" + (f",{fades}" if fades else "") + "[vout]")
     # loudnorm upsamples internally, so resample back to 48 kHz after it
     if music:
         fade_at = max(0.0, total - 1.5)

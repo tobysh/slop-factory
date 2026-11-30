@@ -91,6 +91,10 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   clickable: `render_preview_layout()` measures each element's box from the real render (ASS layers drawn
   alone on a key colour; `make_card(regions=...)` for card parts) and names the setting a drag changes. A new
   on-screen element needs a box there and an entry in `PREVIEW_PARTS` in `ui/app.js`.
+  User graphics (overlay `graphic`, post-card `card_image`) live in `assets/graphics/` and are only ever read
+  through `video_stage.graphic_file()` (name checked against `GRAPHIC_RE`, symlinks refused). Whole-video
+  effects (`cut_effect`, `video_fade_in/out`, `graphic_timing`) are built in `video_appearance` and are off
+  by default.
 - File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like
   `f"{sid:05d}.mp4"`: use `naming.stem()`, `find()` and `files_for()`, which also accept legacy bare-id names.
 - Videos render to `<stem>.part.mp4` and are renamed when finished. Never write

@@ -530,6 +530,24 @@ const DESIGN=[
   {k:'footage_saturation',label:'Colour saturation',type:'range',min:0,max:2,step:.05,fmt:'x'},
   {k:'footage_vignette',label:'Vignette (darker edges)',type:'check'},
  ]},
+ {title:'Effects',fields:[
+  {k:'footage_grade',label:'Colour grade',type:'select',options:[['none','None'],['warm','Warm'],['cool','Cool'],['noir','Black and white'],['horror','Horror (cold, washed out)'],['vhs','VHS tape']],hint:'Applied to the footage only, never to the card, graphic or captions.'},
+  {k:'footage_contrast',label:'Contrast',type:'range',min:.5,max:1.6,step:.05,fmt:'x'},
+  {k:'footage_brightness',label:'Brightness',type:'range',min:-.3,max:.3,step:.01,fmt:'raw'},
+  {k:'footage_grain',label:'Film grain',type:'range',min:0,max:40,step:1,fmt:'raw'},
+  {k:'cut_effect',label:'At each footage cut',type:'select',options:[['none','Plain cut'],['flash','Soft white flash'],['dip','Quick dip to black']],hint:'A brief, gentle flash or dip. Not shown in the still preview.'},
+  {k:'video_fade_in',label:'Fade in from black',type:'range',min:0,max:2,step:.05,fmt:'s',hint:'Keep it short: the first second is the hook.'},
+  {k:'video_fade_out',label:'Fade out to black',type:'range',min:0,max:2,step:.05,fmt:'s'},
+ ]},
+ {title:'Custom graphic',fields:[
+  {k:'_graphics',type:'graphics',full:true},
+  {k:'graphic',label:'Overlay',type:'asset',empty:'None',hint:'A logo, sticker or full-frame border from your graphics. Use only images you have the rights to.',full:true},
+  {k:'graphic_timing',label:'Show',type:'select',options:[['always','For the whole video'],['title','Only with the title card'],['after_title','Only after the title card']],when:v=>!!v.graphic},
+  {k:'graphic_size',label:'Width',type:'range',min:.05,max:1,step:.01,fmt:'pct',when:v=>!!v.graphic},
+  {k:'graphic_opacity',label:'Opacity',type:'range',min:.1,max:1,step:.05,fmt:'pct',when:v=>!!v.graphic},
+  {k:'graphic_x',label:'Position, left to right',type:'range',min:0,max:1,step:.01,fmt:'pct',when:v=>!!v.graphic},
+  {k:'graphic_y',label:'Position, top to bottom',type:'range',min:0,max:1,step:.01,fmt:'pct',when:v=>!!v.graphic,hint:'Shorts, Reels and TikTok cover roughly the top 12% and bottom 22% with their own buttons and text.'},
+ ]},
  {title:'Title card',fields:[
   {k:'card',label:'Layout',type:'select',options:[['post','Social post'],['text','Text panel'],['off','No title card']]},
   {k:'font',label:'Font',type:'font'},
@@ -545,6 +563,7 @@ const DESIGN=[
   {k:'card_align',label:'Title alignment',type:'select',options:[['left','Left'],['center','Centred']],when:post},
   {sub:'Colours',when:cardOn},
   {k:'card_background',label:'Card',type:'color',when:cardOn},
+  {k:'card_image',label:'Background image',type:'asset',empty:'None (plain colour)',when:post,hint:'Cropped to fill the card, under the text. Upload images under Custom graphic. Pick a text colour that stays readable on it.',full:true},
   {k:'card_text',label:'Title text',type:'color',when:cardOn},
   {k:'card_muted',label:'Handle and icons',type:'color',when:post},
   {k:'card_accent',label:'Avatar circle (no image)',type:'color',when:v=>post(v)&&v.card_avatar},
@@ -614,23 +633,30 @@ const DESIGN_PRESETS={
  'Minimal':{caption_highlight:'off',caption_animation:false,caption_bold:false,caption_box:false,caption_outline:.6,caption_shadow:.5,card_awards:false,card_footer:false,card_radius:16,card_shadow:.5},
  'Dark card':{card_background:'#16181C',card_text:'#F2F3F5',card_muted:'#9AA0AA',card_accent:'#7C6CF2',card_opacity:.94},
  'Cinematic':{footage_dim:.25,footage_vignette:true,footage_saturation:.85,caption_bold:true,caption_shadow:2,card_background:'#111317',card_text:'#F4F4F5',card_muted:'#A1A1AA',card_opacity:.88},
+ 'Horror grade':{footage_grade:'horror',footage_grain:10,footage_vignette:true,footage_dim:.15,cut_effect:'dip',video_fade_in:.3,video_fade_out:.6},
  'Creator kit':{watermark:'@yourchannel',watermark_opacity:.5,progress_bar:true,progress_color:'#FFE500',progress_height:8},
 };
-let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0,avatarState={};
+let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0,avatarState={},graphicChoices=[];
+const assetOptions=empty=>[new Option(empty||'None',''),...graphicChoices.map(n=>new Option(n,n))];
+// Graphic pickers list the files in assets/graphics/; refill them after an upload or delete, keeping each choice.
+function refreshAssetSelects(){document.querySelectorAll('select.asset-select').forEach(el=>{const v=el.value;el.replaceChildren(...assetOptions(el.dataset.empty));el.value=graphicChoices.includes(v)?v:''})}
 const fmtValue=(f,v)=>f==='pct'?Math.round(v*100)+'%':f==='x'?v.toFixed(2)+'×':f==='px'?v+' px':f==='s'?v.toFixed(2)+' s':String(v);
 // `prefix` 'qa-' builds a copy for the preview's quick-edit panel; it writes through to the 'va-' control.
 function designField(f,prefix='va-'){
  if(f.sub)return h('div',{class:'design-sub',text:f.sub,dataset:{when:DESIGN_WHEN.push(f.when)-1}});
+ if(f.type==='graphics'&&prefix!=='va-')return null;
  const id=prefix+f.k,full=f.full||f.type==='range';
  let control;
  if(f.type==='avatar')control=prefix==='va-'?h('div',{class:'avatar-row',id:'avatar-row'}):null;
+ else if(f.type==='graphics')control=prefix==='va-'?h('div',{class:'graphics-row',id:'graphics-row'}):null;
+ else if(f.type==='asset')control=h('select',{id,class:'asset-select',dataset:{empty:f.empty||'None'}},...assetOptions(f.empty));
  else if(f.type==='check')control=h('label',{class:'check'},h('input',{type:'checkbox',id}),f.label);
  else if(f.type==='select')control=h('select',{id},...f.options.map(([v,l])=>new Option(l,v)));
  else if(f.type==='color'){const pick=h('input',{type:'color',id,'aria-label':f.label});const hex=h('input',{type:'text',maxlength:7,'aria-label':f.label+' hex',dataset:{hexFor:id}});control=h('div',{class:'color-field'},pick,hex)}
  else if(f.type==='range')control=h('input',{type:'range',id,min:f.min,max:f.max,step:f.step});
  else if(f.type==='number')control=h('input',{type:'number',id,min:f.min,max:f.max,step:f.step});
  else control=h('input',{type:'text',id,maxlength:f.max||60,placeholder:f.placeholder||'',list:f.type==='font'?'video-fonts':null});
- const label=f.type==='check'||f.type==='avatar'?null:h('label',{for:id},f.label,f.type==='range'?h('output',{dataset:{value:f.k,fmt:f.fmt}}):null);
+ const label=f.type==='check'||f.type==='avatar'||f.type==='graphics'?null:h('label',{for:id},f.label,f.type==='range'?h('output',{dataset:{value:f.k,fmt:f.fmt}}):null);
  return h('div',{class:'field'+(full?' full':'')+(f.type==='check'?' check-field':''),dataset:{when:DESIGN_WHEN.push(f.when)-1}},label,control,f.hint?h('span',{class:'hint',text:f.hint}):null);
 }
 const DESIGN_WHEN=[];
@@ -660,10 +686,29 @@ function renderAvatar(){
  const remove=avatarState.uploaded?h('button',{type:'button',class:'btn ghost sm',text:'Remove',onclick:async()=>{try{avatarState=(await api('/api/video/avatar/delete',{})).avatar;renderAvatar();queueVideoPreview()}catch(err){fail(err)}}}):null;
  row.replaceChildren(img,h('div',{},h('div',{class:'actions',style:'margin:0'},upload,remove,input),h('span',{class:'hint',text:avatarState.exists?(avatarState.uploaded?'Square-cropped to 512 px.':`Using ${avatarState.name} from the assets folder.`):'Without an image, the first letter of the channel name is shown.'})));
 }
+function renderGraphics(){
+ const row=$('graphics-row');if(!row)return;
+ const input=h('input',{type:'file',accept:'image/png,image/webp,image/jpeg',class:'hidden',onchange:async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;if(f.size>8e6){toast('The image is over 8 MB. Choose a smaller one.','warn');return}
+  const data=await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(f)});
+  try{const r=await api('/api/video/graphic',{image:data,name:f.name});graphicChoices=r.graphics;refreshAssetSelects();renderGraphics();
+   if(!$('va-graphic').value){$('va-graphic').value=r.name}queueVideoPreview();toast(`Added ${r.name}. Save the design to use it in renders.`,'ok')}catch(err){fail(err)}}});
+ const tiles=graphicChoices.map(name=>h('figure',{class:'graphic-tile'},
+  h('img',{src:'/api/video/graphic?name='+encodeURIComponent(name)+'&t='+Date.now(),alt:name}),
+  h('figcaption',{text:name,title:name}),
+  h('button',{type:'button',class:'btn ghost sm',text:'Delete','aria-label':'Delete '+name,onclick:async()=>{
+   if(!confirm(`Delete ${name} from the graphics folder?`))return;
+   try{graphicChoices=(await api('/api/video/graphic/delete',{name})).graphics;refreshAssetSelects();renderGraphics();queueVideoPreview()}catch(err){fail(err)}}})));
+ row.replaceChildren(
+  h('div',{class:'actions',style:'margin:0'},h('button',{type:'button',class:'btn secondary sm',text:'Upload image',onclick:()=>input.click()}),input,
+   h('span',{class:'hint',text:'PNG or WebP with transparency works best. Stored in assets/graphics/.'})),
+  tiles.length?h('div',{class:'graphic-tiles'},...tiles):h('p',{class:'hint',text:'No graphics yet. Upload a logo, sticker, frame or card background.'}));
+}
 async function loadVideo(){
  if(videoLoaded)return;
  try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);avatarState=s.avatar||{};
-  setVideoValues(s.video);videoSaved=videoValues();renderAvatar();
+  graphicChoices=s.graphic_choices||[];refreshAssetSelects();
+  setVideoValues(s.video);videoSaved=videoValues();renderAvatar();renderGraphics();
   for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));
   // Preview on real footage by default: the remembered clip, or the first one.
   const remembered=localStorage.getItem('previewFootage');
@@ -701,8 +746,9 @@ $('appearance-controls').addEventListener('change',e=>{
 // The server measures where each element landed (video_preview.render_preview_layout); clicking one opens
 // its settings beside the preview, and dragging moves it by changing the position settings it reports.
 const PREVIEW_PARTS={
- footage:{label:'Background footage',keys:['footage_crop_x','footage_zoom','footage_dim','footage_blur','footage_saturation','footage_vignette']},
- card:{label:'Title card',keys:['card','card_y','card_width','card_background','card_opacity','card_radius','card_shadow','card_padding','card_border_width','card_border_color']},
+ footage:{label:'Background footage',keys:['footage_crop_x','footage_zoom','footage_dim','footage_blur','footage_saturation','footage_vignette','footage_grade','footage_contrast','footage_brightness','footage_grain']},
+ graphic:{label:'Custom graphic',keys:['graphic','graphic_timing','graphic_size','graphic_opacity','graphic_x','graphic_y'],more:'_graphics'},
+ card:{label:'Title card',keys:['card','card_y','card_width','card_background','card_image','card_opacity','card_radius','card_shadow','card_padding','card_border_width','card_border_color']},
  card_avatar:{label:'Avatar',keys:['card_avatar','card_avatar_scale','card_accent'],more:'_avatar'},
  card_name:{label:'Channel name',keys:['card_name','card_handle','card_name_scale','card_text']},
  card_awards:{label:'Award row',keys:['card_awards','card_award_emoji']},
@@ -737,7 +783,7 @@ function selectPart(kind){
  previewSelected=kind;
  document.querySelectorAll('#vp-hotspots .hotspot').forEach(el=>el.classList.toggle('selected',previewItems[+el.dataset.i].kind===kind));
  const part=PREVIEW_PARTS[kind],q=$('vp-quick');
- if(!part){q.replaceChildren(h('p',{class:'hint',text:'Click anything in the preview to edit it here. Drag the card, captions or watermark to move them.'}));return}
+ if(!part){q.replaceChildren(h('p',{class:'hint',text:'Click anything in the preview to edit it here. Drag the card, captions, watermark or graphic to move them.'}));return}
  const fields=part.keys.map(k=>DESIGN_FIELDS[k]).filter(Boolean);
  const showAll=h('button',{type:'button',class:'btn ghost sm',text:'Show in all settings',onclick:()=>revealFields([part.more,...part.keys].filter(Boolean))});
  q.replaceChildren(
@@ -746,7 +792,7 @@ function selectPart(kind){
  videoLabels();
 }
 function revealFields(keys){
- const els=keys.map(k=>k==='_avatar'?$('avatar-row'):$('va-'+k)).filter(Boolean).map(el=>el.closest('.field')).filter(el=>el&&!el.classList.contains('hidden'));
+ const els=keys.map(k=>k==='_avatar'?$('avatar-row'):k==='_graphics'?$('graphics-row'):$('va-'+k)).filter(Boolean).map(el=>el.closest('.field')).filter(el=>el&&!el.classList.contains('hidden'));
  if(!els.length)return;
  els[0].scrollIntoView({behavior:'smooth',block:'center'});
  els.forEach(el=>{el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')});

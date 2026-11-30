@@ -414,6 +414,7 @@ def settings():
         "video_defaults": dict(video_appearance.DEFAULTS),
         "footage_choices": [p.name for p in vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT) if not p.is_symlink()],
         "avatar": avatar_info(),
+        "graphic_choices": vs.graphic_choices(),
         "local_voices": dict(vs.local_tts.VOICES),
         "kokoro_ready": vs.local_tts.ready(),
         "pass_mean": se.PASS_MEAN,
@@ -472,6 +473,53 @@ def save_avatar(data_url):
     vs.ASSETS_DIR.mkdir(parents=True, exist_ok=True)
     img.resize((512, 512), Image.LANCZOS).save(vs.ASSETS_DIR / "avatar.png")
     return avatar_info()
+
+
+GRAPHIC_MAX_BYTES = 8_000_000
+GRAPHIC_MAX_SIDE = 2160   # larger than any video frame, so a full-frame overlay stays sharp
+GRAPHIC_MAX_FILES = 60
+
+
+def save_graphic(data_url, filename):
+    """Store an uploaded overlay, frame or card background in assets/graphics/ as a PNG, keeping transparency."""
+    import base64
+    if not isinstance(data_url, str) or not data_url.startswith("data:image/"):
+        raise ValueError("Choose a PNG, WebP or JPEG image.")
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+    except (IndexError, ValueError):
+        raise ValueError("The image could not be read. Choose the file again.") from None
+    if len(raw) > GRAPHIC_MAX_BYTES:
+        raise ValueError("The image is over 8 MB. Choose a smaller one.")
+    try:
+        from PIL import Image
+    except ImportError:
+        raise ValueError("Install Pillow to use custom graphics: .venv/bin/pip install pillow") from None
+    try:
+        img = Image.open(io.BytesIO(raw))
+        if img.format not in ("PNG", "JPEG", "WEBP"):
+            raise ValueError()
+        img = img.convert("RGBA")
+    except Exception:
+        raise ValueError("That file is not a PNG, WebP or JPEG image.") from None
+    folder = vs.ASSETS_DIR / "graphics"
+    if len(vs.graphic_choices()) >= GRAPHIC_MAX_FILES:
+        raise ValueError(f"There are already {GRAPHIC_MAX_FILES} graphics. Delete some you no longer use first.")
+    img.thumbnail((GRAPHIC_MAX_SIDE, GRAPHIC_MAX_SIDE), Image.LANCZOS)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", Path(str(filename or "")).stem).strip("-._")[:40] or "graphic"
+    name, n = f"{stem}.png", 2
+    while (folder / name).exists() or (folder / name).is_symlink():
+        name, n = f"{stem}-{n}.png", n + 1
+    folder.mkdir(parents=True, exist_ok=True)
+    img.save(folder / name)
+    return name
+
+
+def delete_graphic(name):
+    path = vs.graphic_file(name)
+    if path is None:
+        raise ValueError("That graphic is not in the assets/graphics folder.")
+    path.unlink()
 
 
 def ensure_idle():
@@ -667,6 +715,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not path:
                     return self._send(404, "Not found", "text/plain")
                 return self._file(path, "image/png" if path.suffix.lower() == ".png" else "image/jpeg")
+            if u.path == "/api/video/graphic":
+                path = vs.graphic_file(q.get("name", ""))
+                if not path:
+                    return self._send(404, "Not found", "text/plain")
+                return self._file(path, "image/webp" if path.suffix.lower() == ".webp" else "image/png")
             if u.path == "/api/uploads":
                 return self._json(list_uploads())
             if u.path == "/api/admin/inventory":
@@ -750,6 +803,14 @@ class Handler(BaseHTTPRequestHandler):
                 ensure_not_running("Changing the avatar")
                 (vs.ASSETS_DIR / "avatar.png").unlink(missing_ok=True)
                 return self._json({"ok": True, "avatar": avatar_info()})
+            if path == "/api/video/graphic":
+                ensure_not_running("Adding a graphic")
+                name = save_graphic(d.get("image"), d.get("name"))
+                return self._json({"ok": True, "name": name, "graphics": vs.graphic_choices()})
+            if path == "/api/video/graphic/delete":
+                ensure_not_running("Deleting a graphic")
+                delete_graphic(d.get("name", ""))
+                return self._json({"ok": True, "graphics": vs.graphic_choices()})
             if path == "/api/narration/preview":
                 options = vs.narration_options(d.get("narration", {}))
                 text = str(d.get("text") or "").strip()

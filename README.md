@@ -314,6 +314,19 @@ Preview the opening, story captions or next-part ending on a plain background
 or your footage. **Use open library story** supplies sample text from the story
 you are reviewing. Preview text does not replace generated story titles.
 
+**Effects** adds a colour grade (warm, cool, black and white, horror, VHS),
+contrast, brightness and film grain to the footage, a soft white flash or quick
+dip to black at each footage cut, and a fade in from and out to black. Defaults
+leave all of these off, so existing designs render as before.
+
+**Custom graphic** stores your own images in `assets/graphics/` (upload PNG,
+WebP or JPEG; they are kept as PNG with transparency, up to 2160 px). Pick one
+as an overlay (logo, sticker or full-frame border) and set its width, opacity,
+position and whether it shows for the whole video, only with the title card, or
+only after it. Drag it on the preview to move it. A graphic can also be the
+post card's **Background image**, cropped to fill the card under the text. Use
+only images you have the rights to.
+
 **Save video design** stores the appearance in the `video` section of
 `config.json`. Future renders, including paired exports and split parts, use
 those settings and record them in their metadata. Preview changes do not alter

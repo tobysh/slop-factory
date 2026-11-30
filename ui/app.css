@@ -394,5 +394,12 @@ dialog::backdrop{background:rgba(5,6,8,.6);backdrop-filter:blur(2px)}
 .color-field input[type=text]{font-family:var(--mono);text-transform:uppercase}
 .avatar-row{display:flex;align-items:center;gap:12px}
 .avatar-row img,.avatar-row .avatar-empty{width:52px;height:52px;border-radius:50%;object-fit:cover;background:var(--surface-3);flex:none;display:grid;place-items:center;color:var(--text-3);font-size:12px}
+.graphics-row{display:flex;flex-direction:column;gap:12px}
+.graphics-row .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.graphic-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px}
+.graphic-tile{margin:0;display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);min-width:0}
+/* a checkerboard shows which parts of a graphic are transparent */
+.graphic-tile img{width:100%;aspect-ratio:1;object-fit:contain;border-radius:4px;background:repeating-conic-gradient(var(--surface-3) 0 25%,var(--surface) 0 50%) 0 0/16px 16px}
+.graphic-tile figcaption{font-size:11px;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .design-sub{grid-column:1/-1;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin:6px 0 -4px;padding-top:10px;border-top:1px solid var(--line)}
 @media (max-width:860px){.design-grid{grid-template-columns:minmax(0,1fr)}}

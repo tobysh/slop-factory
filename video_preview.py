@@ -132,12 +132,18 @@ def render_preview_layout(data, measure=True):
             cmd += ['-f', 'lavfi', '-i', f'color=c=0x202a34:s={W}x{H}:r=30']
         if card:
             cmd += ['-i', str(card)]
+        graphic = vs.graphic_file(style['graphic']) if video_appearance.graphic_shown(style, stage) else None
+        if graphic:
+            cmd += ['-i', str(graphic.resolve())]
         look = video_appearance.footage_look(style) if footage else ''
         fc = f'[0:v]{video_appearance.footage_fit(W, H, crop_x, style)}' + (f',{look}' if look else '') + '[bg];'
         if card:
             fc += f'[bg][1:v]overlay=(W-w)/2:(H-h)*{style["card_y"]}[card];[card]'
         else:
             fc += '[bg]'
+        if graphic:   # the same size, fade and placement as the render; over the card, under the captions
+            fc += 'null[base];' + video_appearance.graphic_filters(style, W, 2 if card else 1) + ';'
+            fc += f'[base][gr]{video_appearance.graphic_overlay(style)}[withgr];[withgr]'
         # Offset timestamps so the first frame shows captions mid-word rather than their fade-in.
         fc += f'setpts=PTS-STARTPTS+{FRAME_T}/TB,ass=preview.ass[out]'
         out = work / 'preview.png'
@@ -161,6 +167,12 @@ def render_preview_layout(data, measure=True):
                     if kind in regions:
                         x, y, w, h = regions[kind]
                         items.append((kind, (ox + x, oy + y, w, h)))
+            if graphic:
+                from PIL import Image
+                with Image.open(graphic) as im:
+                    gw = max(2, round(W * style['graphic_size'] / 2) * 2)
+                    gh = max(2, round(gw * im.height / im.width / 2) * 2)
+                items.append(('graphic', (int(W * style['graphic_x'] - gw / 2), int(H * style['graphic_y'] - gh / 2), gw, gh)))
             layers = _measure_layers(ass, W, H, work)
             for kind in ('title_text', 'captions', 'next_part', 'watermark'):
                 if kind in layers:
@@ -171,7 +183,8 @@ def render_preview_layout(data, measure=True):
             # Dragging an element by one frame width/height changes these settings by this much.
             caption_y = 'caption_y' if fmt == 'vertical' else 'caption_y_horizontal'
             moves = {'title_text': {'y': ['card_y', 1]}, 'captions': {'x': ['caption_x', 1], 'y': [caption_y, 1]},
-                     'next_part': {'y': [caption_y, 1]}, 'watermark': {'y': ['watermark_y', 1]}}
+                     'next_part': {'y': [caption_y, 1]}, 'watermark': {'y': ['watermark_y', 1]},
+                     'graphic': {'x': ['graphic_x', 1], 'y': ['graphic_y', 1]}}
             if card:
                 moves['card'] = {'y': ['card_y', round(H / max(1, H - ch), 4)]}
         layout = {'width': W, 'height': H, 'items': [

@@ -14,10 +14,13 @@ DEFAULTS = {
     'footage_grade': 'none', 'footage_contrast': 1.0, 'footage_brightness': 0.0, 'footage_grain': 0,
     # custom graphic (a PNG from assets/graphics/: logo, sticker, frame)
     'graphic': '', 'graphic_x': 0.85, 'graphic_y': 0.1, 'graphic_size': 0.2, 'graphic_opacity': 1.0,
+    'graphic_timing': 'always',
+    # effects over the whole video
+    'cut_effect': 'none', 'video_fade_in': 0.0, 'video_fade_out': 0.0,
     # title card
     'card': 'post', 'card_name': 'Story Time', 'card_handle': '',
     'read_title': True, 'title_secs': 3.0, 'card_width': 0.86,
-    'card_y': 0.5, 'card_font_scale': 1.0,
+    'card_y': 0.5, 'card_font_scale': 1.0, 'card_image': '',
     'card_background': '#FFFFFF', 'card_text': '#111111',
     'card_muted': '#6E727D', 'card_accent': '#2563EB',
     'card_radius': 28, 'card_shadow': 1.0, 'card_padding': 1.0, 'card_opacity': 1.0,
@@ -57,7 +60,7 @@ RANGES = {'title_secs': (0, 15), 'card_width': (0.5, .95), 'card_y': (.15, .85),
           'title_wrap_chars': (12, 40), 'caption_pop': (0, 10), 'caption_x': (.1, .9),
           'progress_track_opacity': (0, 1), 'footage_contrast': (.5, 1.6), 'footage_brightness': (-.3, .3),
           'footage_grain': (0, 40), 'graphic_x': (0, 1), 'graphic_y': (0, 1), 'graphic_size': (.05, 1),
-          'graphic_opacity': (.1, 1)}
+          'graphic_opacity': (.1, 1), 'video_fade_in': (0, 2), 'video_fade_out': (0, 2)}
 INTEGERS = ('caption_words', 'card_radius', 'progress_height', 'footage_blur', 'card_border_width',
             'title_wrap_chars', 'caption_pop', 'footage_grain')
 COLORS = ('card_background', 'card_text', 'card_muted', 'card_accent', 'caption_color', 'caption_base_color',
@@ -67,7 +70,8 @@ BOOLS = ('captions', 'caption_animation', 'read_title', 'card_avatar', 'card_awa
          'caption_bold', 'caption_uppercase', 'caption_box', 'progress_bar', 'footage_vignette', 'caption_italic')
 CHOICES = {'card': ('post', 'text', 'off'), 'card_align': ('left', 'center'),
            'caption_highlight': ('karaoke', 'off'), 'progress_position': ('top', 'bottom'),
-           'footage_grade': ('none', 'warm', 'cool', 'noir', 'horror', 'vhs')}
+           'footage_grade': ('none', 'warm', 'cool', 'noir', 'horror', 'vhs'),
+           'graphic_timing': ('always', 'title', 'after_title'), 'cut_effect': ('none', 'flash', 'dip')}
 CHOICE_ERRORS = {'card': 'Choose a post card, text title or no card.'}
 GRAPHIC_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}\.(?:png|webp)', re.IGNORECASE)
 FONT_RE = re.compile(r'[A-Za-z0-9 -]{1,60}')
@@ -120,6 +124,8 @@ def validate(data, base=None):
         raise ValueError('Use a caption font name with letters, spaces and numbers, or leave it blank.')
     if not isinstance(result['graphic'], str) or (result['graphic'] and not GRAPHIC_RE.fullmatch(result['graphic'])):
         raise ValueError('Choose a .png or .webp graphic from the list, or none.')
+    if not isinstance(result['card_image'], str) or (result['card_image'] and not GRAPHIC_RE.fullmatch(result['card_image'])):
+        raise ValueError('Choose a .png or .webp card background from the list, or none.')
     result['card_name'] = _line(result['card_name'], 'card_name', 1, 40, 'Channel name')
     result['card_handle'] = _line(result['card_handle'], 'card_handle', 0, 30, 'Handle')
     result['watermark'] = _line(result['watermark'], 'watermark', 0, 40, 'Watermark')
@@ -164,9 +170,48 @@ def graphic_filters(style, W, index):
             f"colorchannelmixer=aa={style['graphic_opacity']:.2f}[gr]")
 
 
-def graphic_overlay(style):
-    """The overlay filter that puts [gr] with its centre at the chosen point (shared by the render and the preview)."""
-    return f"overlay=W*{style['graphic_x']}-w/2:H*{style['graphic_y']}-h/2:eof_action=pass"
+def graphic_overlay(style, card_end=None):
+    """The overlay filter that puts [gr] with its centre at the chosen point (shared by the render and the preview).
+
+    With `card_end` (seconds the title card shows), `graphic_timing` limits it to the title or to after it."""
+    enable = ''
+    if card_end is not None and style['graphic_timing'] == 'title':
+        enable = f":enable='lt(t,{card_end:.2f})'"
+    elif card_end is not None and style['graphic_timing'] == 'after_title' and card_end > 0:
+        enable = f":enable='gte(t,{card_end:.2f})'"
+    return f"overlay=W*{style['graphic_x']}-w/2:H*{style['graphic_y']}-h/2:eof_action=pass{enable}"
+
+
+def graphic_shown(style, stage):
+    """Whether the graphic is on screen in a preview of the title card ('title') or the story ('captions')."""
+    return style['graphic_timing'] == 'always' or (style['graphic_timing'] == 'title') == (stage == 'title')
+
+
+# A cut effect is two stacked boxes: a short strong one inside a longer faint one, so it ramps in and out.
+CUT_EFFECTS = {'flash': (('white@0.35', .07), ('white@0.35', .03)),
+               'dip': (('black@0.5', .12), ('black@0.6', .05))}
+
+
+def cut_filters(style, cuts):
+    """Filters that flash white or dip to black at each cut time (seconds); empty when off or with no cuts."""
+    if style['cut_effect'] not in CUT_EFFECTS or not cuts:
+        return ''
+    parts = []
+    for colour, half in CUT_EFFECTS[style['cut_effect']]:
+        when = '+'.join(f"between(t,{max(0.0, c - half):.3f},{c + half:.3f})" for c in cuts)
+        parts.append(f"drawbox=c={colour}:t=fill:enable='{when}'")
+    return ','.join(parts)
+
+
+def video_fades(style, total):
+    """Fade the finished picture in from black and out to black (empty when both are 0)."""
+    parts = []
+    if style['video_fade_in'] > 0:
+        parts.append(f"fade=t=in:st=0:d={style['video_fade_in']:.2f}")
+    if style['video_fade_out'] > 0:
+        d = min(style['video_fade_out'], total)
+        parts.append(f"fade=t=out:st={max(0.0, total - d):.2f}:d={d:.2f}")
+    return ','.join(parts)
 
 
 def footage_fit(W, H, crop_x, style):
