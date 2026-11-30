@@ -78,6 +78,26 @@ def find(folder, sid, suffix):
     return max(matches, key=lambda p: p.stat().st_mtime) if matches else None
 
 
+def index(folder, suffix):
+    """{story id: file} for every file in `folder` with this suffix, from one directory scan.
+
+    Use it instead of calling find() once per story, which re-reads the folder each time. Like find(),
+    the newest file wins when a story has several, and symlinks are never followed."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return {}
+    pattern = re.compile(rf"^(\d{{5,}})(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?{re.escape(suffix)}$")
+    found = {}
+    for path in folder.iterdir():
+        m = pattern.match(path.name)
+        if not m or path.is_symlink() or not path.is_file():
+            continue
+        sid = int(m.group(1))
+        if sid not in found or path.stat().st_mtime > found[sid].stat().st_mtime:
+            found[sid] = path
+    return found
+
+
 def remove_others(folder, sid, keep):
     """After a re-render under a new name, delete the story's older files that use a different stem."""
     keep = Path(keep)

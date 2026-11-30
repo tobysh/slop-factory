@@ -12,8 +12,8 @@ possible **without losing monetisation eligibility**. Read `agents.md` too.
 - Always commit as `Toby <tobysh08@gmail.com>`. The local git config has a different
   address, so pass it per command:
   `git -c user.name=Toby -c user.email=tobysh08@gmail.com commit ...`
-- Never commit `.env`, `stories.db*`, `out/`, `videos/`, `footage/`, `samples/` or
-  `models/` (all gitignored).
+- Never commit `.env`, `stories.db*`, `out/`, `videos/`, `footage/`, `samples/`,
+  `models/` or `logs/` (all gitignored).
 
 ## Commands
 
@@ -35,7 +35,7 @@ Claude, Ollama or Edge TTS, and never write to the real `stories.db`.
 |---|---|
 | `story_engine.py` | Story pipeline: premises → similarity filter → beats → write → length/duplicate checks → continuity → rubric score → head-to-head vs `samples/` → save. Repairs and rewrites on rejection. LLM routing lives in `ask()` / `backend_for_stage()`. |
 | `video_stage.py` | Narration (Kokoro, Edge, Piper, silent), word timing (engine marks → Whisper → estimate), ASS captions, Pillow post card, audio-aware footage cuts, ffmpeg render, `videos/NNNNN.json` upload metadata. |
-| `webui.py` | Stdlib HTTP server + embedded single-page UI (`PAGE`). Runs jobs in a thread and captures stdout into `LogBuf`. |
+| `webui.py` | Stdlib HTTP server + embedded single-page UI (`PAGE`). Runs one job at a time in a thread with a FIFO queue (`enqueue()`), captures stdout into `LogBuf` and a per-job file in `logs/`. `/api/status` is incremental (`gen`/`after`/`lines`). Library and Publish lists are paged server-side; scan the video folder once per request with `naming.index()`, never `find()` per story. |
 | `log_events.py` | Parses printed `[tag] a \| b \| c` lines into UI activity events. **Changing a print format in the pipeline can break the activity feed**, so update both together. |
 | `app_config.py` | Loads `config.json` and installs its values as env-var defaults. |
 | `local_story.py` | Loopback-only Ollama client (refuses remote and cloud models). |
