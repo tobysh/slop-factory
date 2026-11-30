@@ -91,9 +91,17 @@ use and Claude usage. Local failures stop that stage; they never fall back to
 Claude. Existing quality checks remain enabled. Calls and token usage (when
 reported) are recorded by backend and stage in `out/usage.jsonl`.
 
-The saved configuration selects hybrid with `qwen3:8b`. You can select a larger
-downloaded model in Settings, including `qwen3.6:27b-q4_K_M`, but it will need
-CPU offloading on a 12 GB GPU and will run more slowly.
+The saved configuration selects fully local generation with `qwen3.6:27b-q4_K_M`,
+with one worker and a 16,384-token context. Start Ollama with
+`bash scripts/serve_local.sh`, then run `ollama pull qwen3.6:27b-q4_K_M` in another
+terminal before generating. The weights are about 17 GB, so a 12 GB GPU needs
+CPU offloading and generation will be slower. Quality checks remain enabled;
+fewer retries and lower energy use need to be measured rather than assumed.
+Select Hybrid explicitly if you want Claude Code to handle writing.
+
+Comment magnets favor deadpan social audacity and uncanny details with consequences.
+A stronger wild detail is requested in 65% of stories (`wild_bait` in config.json);
+it remains consistent across rewrites, non-graphic and clearly fictional.
 
 ## Repairing weak drafts
 
@@ -221,3 +229,203 @@ and **Save log** preserve the original diagnostics.
 The screen shows the latest 400 events, with up to 2,000 raw lines available to
 download. Batch totals remain accurate when older lines roll out of view. Logs
 are kept in memory until the next batch or app restart.
+
+
+## YouTube full video and companion Short
+
+Choose **YouTube · 30m + Short** in Batch settings. This targets a 30-minute
+story and renders a 1920×1080 landscape full video plus a 1080×1920 companion
+Short. Spoken duration varies with the story and voice settings. The Short
+reuses the opening narration and footage with vertical captions; it reserves
+at least five seconds for “Full story linked below” spoken aloud, with matching
+text and a downward arrow. Total length is 179 seconds, within the Shorts limit.
+It ends at a word boundary rather than a generated summary or a later scene.
+
+Download both from the story viewer. Full videos stay in `videos/`; companion
+Shorts and their upload metadata live in `videos/shorts/`. From the CLI:
+
+```sh
+.venv/bin/python story_engine.py --genre horror --count 1 --minutes 30
+.venv/bin/python video_stage.py --id 123 --youtube-pair
+```
+
+Upload the full video first, then upload the companion Short manually. The
+existing automatic publishing queue handles the full video only. In YouTube
+Studio, edit the Short and set **Related video** to its matching full video;
+this requires advanced feature access. That creates the clickable link below
+the channel handle. The renderer cannot create that Studio link. Pairing notes
+are included in the metadata and story viewer.
+
+## Split-story folders
+
+Splitting creates one folder per story: `videos/series/ID-genre-title/`.
+All numbered parts and their metadata stay together in that folder, beginning
+with `ID-genre-title-part-01.mp4`. Regular videos stay directly in `videos/`;
+render runs no longer create batch folders. Existing files in older batch
+folders remain accessible through the library, publishing lookup and deletion.
+
+Enable **Split long stories into parts** and choose **Minutes per part**. The
+length includes the repeated spoken headline. Vertical parts stay below three
+minutes (179 seconds maximum). Parts 2 onward rewind approximately ten seconds
+from the preceding part's endpoint, aligned to spoken word boundaries. The
+original narration is reused, so the story continues without being rewritten.
+For the final three seconds of each non-final part, ordinary captions are
+replaced by `part N on profile`, using the next part's number. The final part
+ends normally, with no reference to a nonexistent next part.
+
+Part 1 is the primary video, and every subsequent part is in the same story
+folder. Download each part from the library's
+story viewer. Each file has its own part number in the upload title. The current
+publishing queue handles the first part; upload subsequent parts manually in
+order. Splitting and the YouTube full-video-plus-teaser mode are separate options.
+
+```sh
+.venv/bin/python video_stage.py --id 123 --split-minutes 2.9
+```
+
+## Live local output and video design
+
+The **Generate** page streams the local model's answer while it works. The live
+panel shows the current stage, elapsed time, character count and time since the
+last chunk. Readable view extracts story text from a partial JSON draft; switch
+on **Raw response** to inspect structured output. Follow output can be disabled
+while reading, and the copy button copies the visible response. The activity log
+keeps stage events and rejection feedback separate from the live answer.
+
+Streaming applies to Ollama calls in local mode and the local stages of hybrid
+mode. Claude CLI calls keep their existing stage logging. The stream contains
+answer text only, not prompts or thinking fields. The browser reconnects
+automatically and receives the latest snapshot. The display retains the latest
+100,000 characters; the pipeline still receives the full answer. Stopping a
+local job closes the model stream when its next chunk arrives. Restart the UI
+process to load these changes; an already-running model request cannot be
+converted to streaming in place.
+
+Open **Video** for an editable title-card and caption preview. Change card
+layout, channel name, font, colours, width, size and position, plus caption
+colours, outline, grouping, animation and separate vertical/landscape positions.
+Preview the opening, story captions or next-part ending on a plain background
+or your footage. **Use open library story** supplies sample text from the story
+you are reviewing. Preview text does not replace generated story titles.
+
+**Save video design** stores the appearance in the `video` section of
+`config.json`. Future renders, including paired exports and split parts, use
+those settings and record them in their metadata. Preview changes do not alter
+saved settings until you save, and saving is refused during a running job.
+
+When adding your own story in the Library, choose **One full-length video**,
+**Split into multiple videos**, or **Full video + opening Short**. These choices
+are independent of the Generate form. Extra speed-up is off by default: your
+configured narration speed still applies, but no further acceleration is added
+to fit a Short. For a single vertical video you can explicitly enable **Allow
+additional speed-up to fit a Short**. Splits and pairs keep the configured speed.
+
+Import choices are saved with the story, including when using **Add only** or
+when another job prevents immediate rendering. Open that story and click
+**Render saved choices**, or use **Render missing videos**, to use those saved
+choices later. **Add and render** renders only the newly added story.
+
+## Production workspace
+
+The workflow strip opens Create, stories needing your review, stories missing a
+video, or videos ready to export. Counts refer to saved stories: a story needs
+review until you give it a rating; “Video ready” means rendered, not approved
+for publishing or uploaded.
+
+The Library supports title, genre and ID searches with review/video filters.
+Use **Add a story** to open the import form. Open a story to review its text,
+rate it, preview the video and download exports. **Render missing videos**
+starts the existing render job and opens Create to show its progress.
+
+To recover a rejected draft, select **Show → Rejected drafts**, open the story,
+read its rejection feedback, then click **Override rejection**. This approves that
+saved draft in place, preserving its original scores and rejection reason. Wait
+for the current batch to finish (or stop it) before overriding. Then use **Render
+video** in the story viewer; approval alone does not start rendering or upload it.
+The viewer also offers individual rendering for other approved stories.
+
+Advanced batch options, live model output and scoring calibration expand when
+needed. Batch progress shows rendered videos alongside approved stories and
+revision counts. Restart the UI process and refresh the browser to load changes.
+
+## Different local models for different tasks
+
+In **Settings → Assign local models by task**, choose separate Ollama models for
+story ideas, outlines, writing, corrections, continuity checks, quality scoring,
+sample comparisons, and titles/upload details. The model dropdowns load
+installed models automatically from Ollama when Settings opens or a picker is
+focused. **Refresh model list** reloads them after a download; saved models that
+are unavailable stay selected and are marked “not installed”. **Check local
+models** checks every assignment for the selected backend. Save
+settings while no job is running. Blank assignments use the default local model;
+blank corrections use the writing model first, then the default.
+
+For example, you can select your installed Gemma model for titles or outlines
+and your installed Qwen model for corrections or continuity checks. These are
+manual assignments; compare output quality and runtime before deciding which
+model suits a task. Switching large models can add loading time and memory use.
+The application does not download models automatically.
+
+Assignments persist under `local_models` in `config.json`, using keys `premises`,
+`beats`, `write`, `repair`, `continuity`, `score`, `compare`, and `metadata`.
+Environment variables such as `STORY_LOCAL_MODEL_REPAIR` override saved defaults.
+The existing `models` group remains for Claude models. Local mode uses local
+models throughout; Hybrid keeps writing and corrections on Claude Code and uses
+the local assignments for other stages. Corrections select the targeted copy
+editor; complete rewrites and draft expansion still use the writing model.
+Readiness checks include all active task models. Usage logs and live output show
+the selected model for each call. Failed local calls do not fall back to Claude.
+
+
+## Persistent model logs and token efficiency
+
+Every new text-model call is saved locally under `out/model_logs/` as JSONL,
+including calls from the CLI, UI, metadata generation and hybrid backends.
+The activity toolbar's **Download model logs** button exports the archive as a
+ZIP for inspection by another model. Set `STORY_MODEL_LOG_DIR` to choose another
+archive folder. The default folder is gitignored with `out/`.
+
+Records include full system/user prompts and schemas, model/backend settings,
+raw answer text, elapsed time, available token counts, errors, validation failures,
+retries, and approved/rejected drafts with scores and feedback. Join request,
+response and validation records by `call_id`; group runs with `run_id` and app
+sessions with `session_id`. UI activity lines and manual rejection overrides are
+saved too. Logs survive UI resets and restarts, have no automatic retention cap,
+and exclude environment variables and credential files. They contain the story
+and sample text sent to models. Logging begins with new calls; old unsaved
+transcripts cannot be reconstructed. A request without a response marks an
+interrupted call. Model thinking is not included.
+
+Length reduction now asks for sentence IDs to delete, for example
+`{"drop":[3,7,8]}`, rather than repeating whole passages as `old` and `new`.
+The hook and final sentence are protected, word limits are checked locally, and
+normal quality checks still follow. Other repairs return replacement text for
+numbered sentence ranges and get one attempt before the existing rewrite fallback.
+Comparison rounds stop once the configured pass/fail result is decided, and small
+batches request fewer unused premise ideas. JSON retries include validation
+feedback. Actual savings depend on the story and backend; use recorded token
+counts to compare runs rather than treating character counts as token estimates.
+
+Intentional hypocrisy, double standards and self-serving narrator logic are preferred
+comment bait. Writers should deliver them deadpan and record them in `comment_bait`;
+reviewers and repairs preserve that irony while still checking events and cause and effect.
+
+## Reducing rejected drafts and rotating names
+
+Local writing now targets the requested word count by default instead of multiplying
+it by 1.35. Short-story word targets are clamped below the actual acceptance ceiling
+with space for the spoken headline, including when an explicit overshoot setting is
+used. Writer examples longer than 125% of the target (minimum cutoff 250 words) are
+excluded; local writing uses at most one eligible example. Full samples remain
+available for comparison. Outcome-first cold opens are explicitly allowed by the
+scoring rubric. Each repair category can be attempted once within the existing draft
+budget, so fixing length need not force a full rewrite of a later continuity issue.
+
+Character first names come from `data/first-names.txt`. The loader accepts ordinary
+newlines and literal escaped `\r\n` separators. Each story receives six shuffled
+names, used consistently by its plan, parts, rewrites and repairs. Named characters
+are prompted to use that selection; extra characters can use roles. The selection
+is saved in the draft scores. Names found in the last 100 drafts are avoided when
+possible, and the in-process pool draws without replacement before cycling. Imported
+stories retain their original names. Only the six selected names go into prompts.
+Restart the app to load these changes; an already-running batch uses its loaded code.
