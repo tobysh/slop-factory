@@ -266,7 +266,7 @@ DEFAULT_HEADLINE = ("a broad, open question to a story forum, 8-14 words, Title 
                     "anyone could answer with their own story. Name only the kind of person or situation (a landlord, "
                     "a coworker, a wedding) and never the plot: no objects, places, numbers or sequence of events from "
                     "the story, and no 'and' joining two ideas. The story itself supplies the specifics, so the question "
-                    "must stay general enough to fit it without giving anything away "
+                    "must stay general enough to fit it without giving anything away, and the story must really answer it "
                     "(e.g. 'What Is The Pettiest Revenge You Ever Pulled On A Boss?' or "
                     "'Who Else Has Gotten Revenge On A Landlord?')")
 HEADLINES["aita"] = ("a short question to the forum, 8-14 words, Title Case, ending in a question mark, asking whether "
