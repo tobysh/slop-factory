@@ -283,10 +283,18 @@ def refresh_stats(force=False):
 
 
 
+def fill_words(con, sid):
+    """Word count for a row saved without one (direct inserts); stored for next time."""
+    r = con.execute("SELECT body FROM stories WHERE id=?", (sid,)).fetchone()
+    n = len((r[0] or "").split()) if r else 0
+    con.execute("UPDATE stories SET words=? WHERE id=?", (n, sid))
+    return n
+
+
 def list_stories(include_rejected=False):
     con = db()
     rows = con.execute(
-        "SELECT id, created, genre, title, body, scores, human_rating, status FROM stories "
+        "SELECT id, created, genre, title, words, scores, human_rating, status FROM stories "
         "WHERE status='approved' OR (? AND status LIKE 'rejected:%') ORDER BY id DESC",
         (include_rejected,)
     ).fetchall()
@@ -295,11 +303,14 @@ def list_stories(include_rejected=False):
     except sqlite3.OperationalError:  # no uploads table yet: nothing has been queued
         uploads = {}
     stats = story_stats(con)
+    rows = [(i, c, g, t, w if w is not None else fill_words(con, i), sc, r, st)
+            for i, c, g, t, w, sc, r, st in rows]
+    con.commit()
     con.close()
     out = []
-    for i, created, genre, title, body, scores, rating, status in rows:
+    for i, created, genre, title, words, scores, rating, status in rows:
         sc = json.loads(scores or "{}")
-        out.append({"id": i, "created": created, "genre": genre, "title": title, "words": len(body.split()),
+        out.append({"id": i, "created": created, "genre": genre, "title": title, "words": words,
                     "scores": sc, "model_mean": model_mean(sc), "human_rating": rating, "status": status,
                     "has_video": video_path(i) is not None, "upload": uploads.get(i),
                     "views": (stats.get(i) or {}).get("views")})
@@ -358,7 +369,7 @@ def set_upload_status(ids, status):
 
 def get_story(sid):
     con = db()
-    r = con.execute("SELECT id, genre, premise, twist, title, body, scores, human_rating, status FROM stories WHERE id=?", (sid,)).fetchone()
+    r = con.execute("SELECT id, genre, premise, twist, title, body, scores, human_rating, status, words FROM stories WHERE id=?", (sid,)).fetchone()
     stats = story_stats(con, sid).get(sid)
     con.close()
     if not r:
@@ -371,7 +382,7 @@ def get_story(sid):
         except ValueError:
             pass
     return {"id": r[0], "genre": r[1], "premise": r[2], "twist": r[3], "title": r[4], "body": r[5],
-            "scores": json.loads(r[6] or "{}"), "words": len(r[5].split()), "human_rating": r[7],
+            "scores": json.loads(r[6] or "{}"), "words": r[9] if r[9] is not None else len((r[5] or "").split()), "human_rating": r[7],
             "has_video": video_path(sid) is not None, "video_meta": meta,
             "video_file": video_path(sid).name if video_path(sid) else None,
             "file_stem": naming.stem(r[0], r[1], r[4]), "status": r[8], "stats": stats}

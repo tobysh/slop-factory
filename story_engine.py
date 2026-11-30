@@ -767,6 +767,10 @@ def open_db(path: str) -> sqlite3.Connection:
     )
     if "human_rating" not in {r[1] for r in db.execute("PRAGMA table_info(stories)")}:
         db.execute("ALTER TABLE stories ADD COLUMN human_rating REAL")  # databases made by earlier versions
+    if "words" not in {r[1] for r in db.execute("PRAGMA table_info(stories)")}:
+        db.execute("ALTER TABLE stories ADD COLUMN words INTEGER")  # exact len(body.split()), so lists need not load bodies
+    for sid, body in db.execute("SELECT id, body FROM stories WHERE words IS NULL").fetchall():
+        db.execute("UPDATE stories SET words=? WHERE id=?", (len((body or "").split()), sid))
     db.execute(
         """CREATE TABLE IF NOT EXISTS premises (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1858,10 +1862,11 @@ def save_approved(db, genre, premise, story, scores, p_emb, s_emb) -> int:
         scores["character_names"] = list(premise["character_names"])
     cur = db.execute(
         "INSERT INTO stories (created, genre, premise, twist, title, body, status, scores, "
-        "premise_emb, story_emb) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "premise_emb, story_emb, words) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (
             time.time(), genre, premise["premise"], premise["twist"], story["title"],
             story["body"], "approved", json.dumps(scores), blob(p_emb), blob(s_emb),
+            len(story["body"].split()),
         ),
     )
     db.commit()
@@ -1886,10 +1891,11 @@ def save_rejected(db, genre, premise, story, scores, reason, p_emb, s_emb):
     if premise.get("character_names"):
         scores["character_names"] = list(premise["character_names"])
     db.execute(
-        "INSERT INTO stories (created, genre, premise, twist, title, body, status, scores, premise_emb, story_emb) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO stories (created, genre, premise, twist, title, body, status, scores, premise_emb, story_emb, words) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (time.time(), genre, premise["premise"], premise["twist"], story["title"], story["body"],
-         f"rejected:{reason}", json.dumps(scores or {}), blob(p_emb), blob(s_emb) if s_emb is not None else b""),
+         f"rejected:{reason}", json.dumps(scores or {}), blob(p_emb), blob(s_emb) if s_emb is not None else b"",
+         len(story["body"].split())),
     )
     db.commit()
     audit_event("story_outcome", story_id=db.execute("SELECT last_insert_rowid()").fetchone()[0],
