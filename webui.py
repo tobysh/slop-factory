@@ -419,7 +419,7 @@ def query_stories(params):
     if not params.get("show"):  # rejected drafts appear only when asked for ("all" or "rejected")
         rows = [r for r in rows if r["status"] == "approved"]
     everything = len(rows)
-    counts = {"review": sum(r["status"] != "approved" or r["human_rating"] is None for r in rows),
+    counts = {"review": sum(r["status"] == "approved" and r["human_rating"] is None for r in rows),
               "render": sum(r["status"] == "approved" and not r["has_video"] for r in rows),
               "export": sum(bool(r["has_video"]) for r in rows)}
     text = str(params.get("q") or "").strip().lower()
@@ -429,7 +429,7 @@ def query_stories(params):
         rows = [r for r in rows if r["genre"] == params["genre"]]
     show = params.get("show") or "all"
     tests = {"rejected": lambda r: r["status"].startswith("rejected:"), "approved": lambda r: r["status"] == "approved",
-             "unrated": lambda r: r["status"] != "approved" or r["human_rating"] is None,
+             "unrated": lambda r: r["status"] == "approved" and r["human_rating"] is None,
              "missing": lambda r: r["status"] == "approved" and not r["has_video"], "ready": lambda r: r["has_video"]}
     if show in tests:
         rows = [r for r in rows if tests[show](r)]
@@ -1057,7 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
 
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Story Engine</title>
+<title>Create · Story Engine</title>
 <style>
 :root{--bg:#121518;--panel:#181c20;--line:#2c3137;--text:#e5e7e9;--dim:#959ea8;--acc:#aec4bd;--ok:#4cc38a;--bad:#ef6b6b}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,Segoe UI,sans-serif}
@@ -1125,6 +1125,13 @@ select{appearance:none;padding-right:34px;background-image:url("data:image/svg+x
 @media(max-width:1000px){header{padding:0 24px;gap:20px}nav{gap:16px;overflow-x:auto}.generate-grid,.generate-grid:has(#askbox:not(.hidden)){grid-template-columns:repeat(3,minmax(0,1fr))}table{display:block}.library-tools{flex-wrap:wrap}.library-tools>div:first-child{min-width:220px}}
 @media(max-width:650px){header{height:auto;padding:18px 20px;flex-wrap:wrap;gap:12px}nav{width:100%;height:40px;gap:22px}main{padding:0 20px 48px}.workflow{margin-bottom:28px}.workflow button{padding:18px 6px}.workflow span{font-size:14px}.workflow small{display:none}.workflow b{display:block;margin:4px 0 0}h2{font-size:27px}.generate-grid,.generate-grid:has(#askbox:not(.hidden)){grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.library-heading{align-items:start;flex-direction:column;gap:12px}.library-tools{gap:14px}.library-tools>div:first-child{min-width:100%}.library-tools>div:nth-child(2){flex:1;width:auto}.library-tools .btn{font-size:12px}.metrics{gap:22px}.metrics strong{font-size:22px}.metrics>div:last-child{margin-left:0}.stage-strip span{font-size:11px}.log-filters{gap:14px}.log-filters button{font-size:13px}.live-panel summary{gap:12px}.batch-actions label{flex-basis:100%}}
 a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:9px 18px;background:var(--acc);color:#0b1020;border-radius:5px;text-decoration:none;font-size:14px;font-weight:600}a.btn.sec{background:#24292f;color:var(--text)}a.btn:focus-visible{outline:2px solid var(--acc);outline-offset:3px}.production-status.rejected{color:var(--bad)}#vfeedback{overflow-wrap:anywhere}#viewer .gap{align-items:center}@media(max-width:650px){#tab-library .card:has(table){max-width:100%;overflow-x:auto}#viewer .viewer-heading{flex-wrap:wrap}#viewer .pill{display:inline-block;max-width:100%;white-space:normal}}
+/* accessibility: control edges at 3:1+, comfortable targets, workflow strip only where it applies */
+:root{--edge:#7a8397}
+select,input:not([type=checkbox]):not([type=radio]),textarea{border-color:var(--edge)}
+#presets button{min-height:40px;min-width:44px;padding:4px 12px!important}
+#pub-filters button,#pub-rows a,#slist a,.pub-actions button,.pub-actions a{display:inline-flex;align-items:center;min-height:32px}
+#pub-filters button{padding-top:6px;padding-bottom:6px}
+.workflow.hidden{display:none}
 </style></head><body>
 <header><h1><span class="brand-mark">S</span> Story Engine</h1><nav id="nav" aria-label="Main navigation"></nav></header>
 <main>
@@ -1142,14 +1149,14 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
  <div id="ready-checks" aria-live="polite"></div></details>
  <div class="page-title"><div><span class="eyebrow">CREATE</span><h2>What are we making?</h2><p class="dim">Choose a story style and length. We’ll handle the draft, quality checks and video.</p></div></div>
  <div class="card batch-form"><h3>Batch settings</h3><div class="generate-grid">
-  <div><label>Genre</label><select id="genre"></select></div>
-  <div id="askbox" class="hidden"><label>Answers</label><select id="askstyle"><option value="multi">Several shorter answers</option><option value="single">One long answer</option></select></div>
-  <div><label>How many</label><input id="count" type="number" min="1" max="50" value="3"></div>
-  <div><label>Length (minutes)</label><input id="minutes" type="number" min="0.5" max="40" step="0.1" value="2.7">
+  <div><label for="genre">Genre</label><select id="genre"></select></div>
+  <div id="askbox" class="hidden"><label for="askstyle">Answers</label><select id="askstyle"><option value="multi">Several shorter answers</option><option value="single">One long answer</option></select></div>
+  <div><label for="count">How many</label><input id="count" type="number" min="1" max="50" value="3"></div>
+  <div><label for="minutes">Length (minutes)</label><input id="minutes" type="number" min="0.5" max="40" step="0.1" value="2.7">
    <div class="gap" style="margin-top:6px" id="presets"></div></div>
-  <div><label>Video format</label><select id="fmt"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Horizontal · 16:9</option><option value="youtube_pair">YouTube · 30m + Short</option></select></div>
+  <div><label for="fmt">Video format</label><select id="fmt"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Horizontal · 16:9</option><option value="youtube_pair">YouTube · 30m + Short</option></select></div>
  </div>
- <details class="advanced"><summary>Advanced batch options</summary><div class="row">  <div><label>In parallel</label><input id="workers" type="number" min="1" max="8" value="3"></div>
+ <details class="advanced"><summary>Advanced batch options</summary><div class="row">  <div><label for="workers">In parallel</label><input id="workers" type="number" min="1" max="8" value="3"></div>
 </div>
  <div class="gap"><label><input id="split" type="checkbox" style="width:auto"> Split long stories into parts</label>
  <label>Minutes per part <input id="partminutes" type="number" min="0.5" max="40" step="0.1" value="2.9" style="width:90px"></label>
@@ -1178,9 +1185,9 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
 </section>
 <section id="tab-library" class="hidden"><div class="page-title library-heading"><div><h2>Your production library</h2><p class="dim">Review the story, check the video, then take it to your channel.</p></div><button class="btn sec" id="import-toggle" aria-controls="import-panel" aria-expanded="false">Add a story</button></div>
  <details class="card import-panel" id="import-panel"><summary>Add your own story</summary>
-  <div class="row" style="margin-top:10px"><div style="flex:0 0 180px"><label>Genre</label><select id="igenre"></select></div>
-   <div><label>Headline (shown on the opening card and read first)</label><input id="ititle" type="text" placeholder="When I Was Seventeen, My Family Moved Away Without Telling Me..."></div></div>
-  <label style="margin-top:12px">Story (or load a .txt with the headline on line one)</label><textarea id="ibody"></textarea>
+  <div class="row" style="margin-top:10px"><div style="flex:0 0 180px"><label for="igenre">Genre</label><select id="igenre"></select></div>
+   <div><label for="ititle">Headline (shown on the opening card and read first)</label><input id="ititle" type="text" placeholder="When I Was Seventeen, My Family Moved Away Without Telling Me..."></div></div>
+  <label for="ibody" style="margin-top:12px">Story (or load a .txt with the headline on line one)</label><textarea id="ibody"></textarea>
   <div class="gap"><input id="ifile" type="file" accept=".txt,text/plain" style="max-width:260px"><span class="dim" id="iwords" style="align-self:center"></span></div>
   <div class="row" style="margin-top:14px"><div><label for="imode">Video output</label><select id="imode"><option value="single">One full-length video</option><option value="split">Split into multiple videos</option><option value="pair">Full video + opening Short</option></select></div>
   <div><label for="iformat">Frame</label><select id="iformat"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
@@ -1202,12 +1209,12 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
    <div class="gap"><a class="btn sec" id="vviddl" style="text-decoration:none" download>Download .mp4</a><a class="btn sec hidden" id="vshortdl" download>Download Short</a><span id="vparts"></span><button class="btn sec" id="vcap">Copy upload caption</button><span class="dim" id="vvmeta" style="align-self:center"></span></div></div>
   <div id="vfeedback" class="card hidden" role="status" style="white-space:pre-wrap"></div><div class="gap"><button class="btn hidden" id="voverride">Override rejection</button><span class="dim" id="voverride-msg" role="status"></span></div>
   <div class="story" id="vbody"></div>
-  <div class="gap"><label style="align-self:center">Your rating (1-10)</label><input id="vrate" type="number" min="1" max="10" step="0.5" style="max-width:90px"><button class="btn sec" id="vrsave">Save rating</button><span class="dim" id="vrmsg" style="align-self:center"></span></div>
+  <div class="gap"><label for="vrate" style="align-self:center">Your rating (1-10)</label><input id="vrate" type="number" min="1" max="10" step="0.5" style="max-width:90px"><button class="btn sec" id="vrsave">Save rating</button><span class="dim" id="vrmsg" style="align-self:center"></span></div>
   <div class="gap"><button class="btn" id="vcopy">Copy text</button><a class="btn sec" id="vdl" style="text-decoration:none">Download .txt</a><button class="btn sec hidden" id="vrenderimport">Render saved choices</button><button class="btn sec" id="vdel">Delete</button></div></div>
 </section>
 <section id="tab-samples" class="hidden"><div class="page-title"><span class="eyebrow">STYLE REFERENCES</span><h2>Style samples</h2><p class="dim">Add examples to guide the voice and compare new drafts against.</p></div>
- <div class="card"><div class="row"><div style="flex:0 0 180px"><label>Genre</label><select id="sgenre"></select></div></div>
-  <label style="margin-top:12px">Paste a sample story (saved as the next <code>genre_N.txt</code>)</label><textarea id="stext"></textarea>
+ <div class="card"><div class="row"><div style="flex:0 0 180px"><label for="sgenre">Genre</label><select id="sgenre"></select></div></div>
+  <label for="stext" style="margin-top:12px">Paste a sample story (saved as the next <code>genre_N.txt</code>)</label><textarea id="stext"></textarea>
   <div class="gap"><button class="btn" id="sadd">Add sample</button><span id="smsg" class="dim" style="align-self:center"></span></div></div>
  <div class="card"><div id="slist"></div></div>
  <div class="card hidden" id="sview"><strong id="sname"></strong><div class="story dim" id="sbody" style="margin-top:8px;max-height:40vh"></div></div>
@@ -1258,12 +1265,12 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
 </section>
 
 <section id="tab-settings" class="hidden"><div class="page-title"><span class="eyebrow">PREFERENCES</span><h2>Settings</h2><p class="dim">Choose your models, quality checks, and narration. Save to keep them for next time.</p></div><div class="card"><h3>Story generation</h3>
- <div class="row"><div><label>Model backend</label><select id="backend"><option value="api">Anthropic API key</option><option value="cli">Claude Code login (claude -p)</option><option value="local">Local model · Ollama (no Claude usage)</option><option value="hybrid">Hybrid · local planning and checks, Claude Code writing</option></select></div>
- <div><label>Pass mark (average score, 1-10)</label><input id="pass_mean" type="number" min="1" max="10" step="0.5"></div></div>
+ <div class="row"><div><label for="backend">Model backend</label><select id="backend"><option value="api">Anthropic API key</option><option value="cli">Claude Code login (claude -p)</option><option value="local">Local model · Ollama (no Claude usage)</option><option value="hybrid">Hybrid · local planning and checks, Claude Code writing</option></select></div>
+ <div><label for="pass_mean">Pass mark (average score, 1-10)</label><input id="pass_mean" type="number" min="1" max="10" step="0.5"></div></div>
  <div id="local_settings" class="hidden" style="margin-top:14px">
- <div class="row"><div><label>Default local model</label><select id="local_model"><option value="qwen3:8b">qwen3:8b</option></select></div>
- <div><label>Ollama address</label><input id="local_url" value="http://127.0.0.1:11434"></div>
- <div><label>Context size</label><select id="local_context"><option value="8192">8K · lower memory</option><option value="16384">16K · default</option><option value="32768">32K · more memory</option></select></div></div>
+ <div class="row"><div><label for="local_model">Default local model</label><select id="local_model"><option value="qwen3:8b">qwen3:8b</option></select></div>
+ <div><label for="local_url">Ollama address</label><input id="local_url" value="http://127.0.0.1:11434"></div>
+ <div><label for="local_context">Context size</label><select id="local_context"><option value="8192">8K · lower memory</option><option value="16384">16K · default</option><option value="32768">32K · more memory</option></select></div></div>
  <p class="dim">One-time setup: start Ollama with <code>bash scripts/serve_local.sh</code>, then download the model with <code>ollama pull qwen3:8b</code>. Local mode runs all stages locally. Hybrid uses Ollama for premises, outlines, continuity, scoring and comparisons, with Claude Code for writing and repairs. Both run one story at a time. Claude model fields below apply to API mode.</p>
  <details class="advanced"><summary>Assign local models by task</summary>
  <p class="dim">Leave a task blank to use the default model. Corrections use the writing model unless you choose another. Hybrid keeps writing and corrections on Claude Code.</p>
@@ -1272,30 +1279,30 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
  </details>
  <div class="gap"><button class="btn sec" id="local_refresh">Refresh model list</button><button class="btn sec" id="local_check">Check local models</button></div><p class="dim" id="local_models_message" role="status"></p><p class="dim" id="local_message" role="status"></p>
  </div>
- <h3 class="section-heading">Quality &amp; originality</h3><div class="row" style="margin-top:14px"><div><label>Premise similarity limit (0.3-0.99, lower is stricter)</label><input id="premise_sim" type="number" min="0.3" max="0.99" step="0.01"></div>
- <div><label>Head-to-head rounds vs a sample (0 turns it off)</label><input id="pairwise_rounds" type="number" min="0" max="5"></div>
- <div><label>Rounds the story must win</label><input id="pairwise_min_wins" type="number" min="0" max="5"></div></div>
- <div class="row" style="margin-top:14px"><div><label>Writer model (blank keeps current)</label><input id="m_write" type="text" placeholder="claude-opus-5-5"></div>
- <div><label>Scoring and judging model</label><input id="m_score" type="text" placeholder="claude-sonnet-5-5"></div>
- <div><label>Samples shown per story (0-6)</label><input id="samples_per_prompt" type="number" min="0" max="6"></div>
- <div><label>Default parallel stories (1-8)</label><input id="workers_s" type="number" min="1" max="8"></div></div>
+ <h3 class="section-heading">Quality &amp; originality</h3><div class="row" style="margin-top:14px"><div><label for="premise_sim">Premise similarity limit (0.3-0.99, lower is stricter)</label><input id="premise_sim" type="number" min="0.3" max="0.99" step="0.01"></div>
+ <div><label for="pairwise_rounds">Head-to-head rounds vs a sample (0 turns it off)</label><input id="pairwise_rounds" type="number" min="0" max="5"></div>
+ <div><label for="pairwise_min_wins">Rounds the story must win</label><input id="pairwise_min_wins" type="number" min="0" max="5"></div></div>
+ <div class="row" style="margin-top:14px"><div><label for="m_write">Writer model (blank keeps current)</label><input id="m_write" type="text" placeholder="claude-opus-5-5"></div>
+ <div><label for="m_score">Scoring and judging model</label><input id="m_score" type="text" placeholder="claude-sonnet-5-5"></div>
+ <div><label for="samples_per_prompt">Samples shown per story (0-6)</label><input id="samples_per_prompt" type="number" min="0" max="6"></div>
+ <div><label for="workers_s">Default parallel stories (1-8)</label><input id="workers_s" type="number" min="1" max="8"></div></div>
  <div class="gap"><label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input id="continuity" type="checkbox" style="width:auto"> Continuity checker (extra editor pass)</label>
   <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input id="engagement" type="checkbox" style="width:auto"> Engagement hooks (closing question, open loops)</label>
   <label style="display:flex;gap:6px;align-items:center;color:var(--text);margin:0"><input id="comment_bait" type="checkbox" style="width:auto"> Comment bait (petty annoying characters, debatable choices, small oddities)</label></div>
  <h3 class="section-heading">Narration</h3><div class="row" style="margin-top:18px">
-  <div><label>Narration engine</label><select id="tts_backend"><option value="kokoro">Kokoro · free local voice</option><option value="edge">Edge · online voice</option></select></div>
-  <div><label>Local voice</label><select id="tts_local_voice"></select></div>
-  <div><label>Edge voice</label><select id="tts_edge_voice"><option>en-GB-RyanNeural</option><option>en-GB-SoniaNeural</option><option>en-US-GuyNeural</option><option>en-US-JennyNeural</option></select></div>
-  <div><label>Speaking rate (only when voice speed is Normal)</label><select id="tts_rate"><option value="-10%">Slower (-10%)</option><option value="-5%">Relaxed (-5%)</option><option value="+0%">Normal</option><option value="+5%">Faster (+5%)</option><option value="+10%">Fast (+10%)</option></select></div>
-  <div><label>Voice speed (the total speed-up)</label><select id="tts_speed"><option value="1">Normal</option><option value="1.1">1.1x</option><option value="1.2">1.2x</option><option value="1.3">1.3x · TikTok</option><option value="1.4">1.4x</option><option value="1.5">1.5x</option></select></div>
-  <div><label>Voice pitch</label><select id="tts_pitch"><option value="0">Natural</option><option value="1">Slightly higher (+1)</option><option value="2">Higher (+2)</option><option value="3">High (+3)</option><option value="4">Very high (+4)</option></select></div>
+  <div><label for="tts_backend">Narration engine</label><select id="tts_backend"><option value="kokoro">Kokoro · free local voice</option><option value="edge">Edge · online voice</option></select></div>
+  <div><label for="tts_local_voice">Local voice</label><select id="tts_local_voice"></select></div>
+  <div><label for="tts_edge_voice">Edge voice</label><select id="tts_edge_voice"><option>en-GB-RyanNeural</option><option>en-GB-SoniaNeural</option><option>en-US-GuyNeural</option><option>en-US-JennyNeural</option></select></div>
+  <div><label for="tts_rate">Speaking rate (only when voice speed is Normal)</label><select id="tts_rate"><option value="-10%">Slower (-10%)</option><option value="-5%">Relaxed (-5%)</option><option value="+0%">Normal</option><option value="+5%">Faster (+5%)</option><option value="+10%">Fast (+10%)</option></select></div>
+  <div><label for="tts_speed">Voice speed (the total speed-up)</label><select id="tts_speed"><option value="1">Normal</option><option value="1.1">1.1x</option><option value="1.2">1.2x</option><option value="1.3">1.3x · TikTok</option><option value="1.4">1.4x</option><option value="1.5">1.5x</option></select></div>
+  <div><label for="tts_pitch">Voice pitch</label><select id="tts_pitch"><option value="0">Natural</option><option value="1">Slightly higher (+1)</option><option value="2">Higher (+2)</option><option value="3">High (+3)</option><option value="4">Very high (+4)</option></select></div>
  </div>
  <p class="dim" id="tts_status"></p>
- <label>Voice preview text</label><textarea id="tts_text" rows="4" maxlength="1500">I found her in the kitchen, holding the letter with both hands. "Did you know about this?" she asked. I pulled out the chair beside her. "No. But we are going to sort it out together."</textarea>
+ <label for="tts_text">Voice preview text</label><textarea id="tts_text" rows="4" maxlength="1500">I found her in the kitchen, holding the letter with both hands. "Did you know about this?" she asked. I pulled out the chair beside her. "No. But we are going to sort it out together."</textarea>
  <div class="gap"><button class="btn sec" id="tts_preview">Preview voice</button><button class="btn sec" id="tts_tiktok" title="Speed 1.3x, pitch +2, and a normal synthesis rate">TikTok voice preset</button><span class="dim" id="tts_message"></span></div>
  <audio id="tts_audio" controls class="hidden" style="margin-top:12px;width:100%"></audio>
  <div class="gap"><button class="btn" id="ssave">Save settings</button><span id="setmsg" class="dim" style="align-self:center"></span></div>
- <p class="dim" id="env"></p><p class="dim">Settings last until you restart the web UI. To make them permanent, edit the constants at the top of story_engine.py.</p>
+ <p class="dim" id="env"></p><p class="dim">Changes are saved to config.json and used from the next batch. An environment variable of the same name overrides config.json, and API keys are never saved there.</p>
 </div></section>
 <section id="tab-publish" class="hidden"><div class="page-title"><span class="eyebrow">PUBLISH</span><h2>Publish</h2><p class="dim">Review rendered videos before they go to YouTube. New videos join the queue automatically. Uploads stay private unless you change <code>publish.youtube.privacy</code> in config.json.</p></div>
  <div class="card"><div id="pub-setup" class="warn"></div><div class="dim" id="pub-summary">Loading the queue…</div>
@@ -1309,7 +1316,7 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
  <div class="card"><h3>Choose what to delete</h3><div id="admin-list"></div>
   <div class="gap"><button class="btn sec" id="admin-all">Select everything</button><button class="btn sec" id="admin-none">Clear</button></div>
   <p class="dim small" id="admin-note" style="margin-top:12px"></p></div>
- <div class="card"><h3>Confirm</h3><div class="row"><div><label id="admin-label">Type DELETE to confirm</label><input id="admin-confirm" autocomplete="off" spellcheck="false"></div>
+ <div class="card"><h3>Confirm</h3><div class="row"><div><label for="admin-confirm" id="admin-label">Type DELETE to confirm</label><input id="admin-confirm" autocomplete="off" spellcheck="false"></div>
   <button class="btn bad" id="admin-go" disabled>Delete selected</button></div><p id="admin-msg" class="dim" style="margin-top:12px" aria-live="polite"></p></div>
 </section>
 </main>
@@ -1320,7 +1327,7 @@ const tabs=['generate','library','video','publish','samples','settings','admin']
 const tabLabels={generate:'Create',library:'Library',video:'Video design',publish:'Publish',samples:'Style samples',settings:'Settings',admin:'Admin'};
 $('nav').innerHTML=tabs.map(t=>`<button data-t="${t}">${tabLabels[t]}</button>`).join('');
 $('nav').onclick=e=>{if(e.target.dataset.t)show(e.target.dataset.t)};
-function show(t){cur=t;tabs.forEach(x=>{$('tab-'+x).classList.toggle('hidden',x!==t)});[...$('nav').children].forEach(b=>{b.classList.toggle('on',b.dataset.t===t);if(b.dataset.t===t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+function show(t){cur=t;document.title=(tabLabels[t]||t)+' · Story Engine';document.querySelector('.workflow').classList.toggle('hidden',!['generate','library'].includes(t));tabs.forEach(x=>{$('tab-'+x).classList.toggle('hidden',x!==t)});[...$('nav').children].forEach(b=>{b.classList.toggle('on',b.dataset.t===t);if(b.dataset.t===t)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('current',b.dataset.route===t&&(t!=='library'||b.dataset.libraryFilter===$('library-filter').value)));
  if(t==='library')loadStories();if(t==='publish')loadPublish();if(t==='samples')loadSamples();if(t==='settings')loadSettings();if(t==='admin')loadAdmin();if(t==='video')loadVideo()}
 let adminInfo=null;
@@ -1478,7 +1485,7 @@ async function view(id){const s=await api('/api/story?id='+id);viewId=id;$('view
  const bait=(s.scores&&s.scores.comment_bait)||[];$('vbait').classList.toggle('hidden',!bait.length);$('vbait').textContent='Planted for comments: '+bait.join(' · ');$('vbody').textContent=s.body;$('vdl').href='/api/story.txt?id='+id;
  $('vparts').replaceChildren();$('vvidbox').classList.toggle('hidden',!s.has_video);const vid=$('vvid');
  if(s.has_video){const src='/api/video?id='+id+'&t='+Date.now();vid.src=src;$('vviddl').href=src;$('vviddl').download=s.video_file||`${String(id).padStart(5,'0')}.mp4`;const m=s.video_meta;for(const item of m?.series_parts||[]){const a=document.createElement('a');a.className='btn sec';a.textContent='Part '+item.part;a.href='/api/video?id='+id+'&part='+item.part;a.download=item.file.split('/').pop();$('vparts').appendChild(a)}$('vshortdl').classList.toggle('hidden',!m?.short_file);$('vshortdl').href='/api/video?id='+id+'&variant=short';$('vshortdl').download=m?.short_file?.split('/').pop()||'short.mp4';
-  $('vvmeta').textContent=m?`${m.duration}s · ${m.format}`+(m.output_folder?' · '+m.output_folder:'')+(m.format==='vertical'&&!m.shorts_eligible?' · too long for Shorts':'')+(m.tiktok_rewards_eligible===false?' · under 1 min for TikTok rewards':'')+(m.pairing_instructions?' · '+m.pairing_instructions:''):'';$('vcap').dataset.text=m?m.description:s.title}
+  $('vvmeta').textContent=m?`${m.duration}s · ${m.format}`+(m.output_folder&&m.output_folder!=='.'?' · '+m.output_folder:'')+(m.format==='vertical'&&!m.shorts_eligible?' · too long for Shorts':'')+(m.tiktok_rewards_eligible===false?' · under 1 min for TikTok rewards':'')+(m.pairing_instructions?' · '+m.pairing_instructions:''):'';$('vcap').dataset.text=m?m.description:s.title}
  else{vid.removeAttribute('src');vid.load()}
  $('viewer').scrollIntoView({behavior:'smooth'})}
 $('voverride').onclick=async()=>{const id=viewId;$('voverride').disabled=true;try{await api('/api/story/override',{id});await loadStories();if(viewId===id)await view(id)}catch(e){$('voverride-msg').textContent=e.message}finally{$('voverride').disabled=!!status?.job.running}};
