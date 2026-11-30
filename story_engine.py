@@ -133,6 +133,8 @@ PART_WORDS = 1200         # stories longer than ~1.5x this are written part by p
 MAX_WORDS = int(os.environ.get("STORY_MAX_WORDS", "7000"))  # about 40 minutes read aloud
 CONTINUITY_CHECK = os.environ.get("STORY_CONTINUITY", "1") != "0"  # separate editor pass for contradictions
 ENGAGEMENT = os.environ.get("STORY_ENGAGEMENT", "1") != "0"        # end question + open loops for watch time
+PREMISE_CHECK = os.environ.get("STORY_PREMISE_CHECK") or str(app_config.DEFAULTS.get("premise_check", True))
+PREMISE_CHECK = PREMISE_CHECK.strip().lower() not in ("0", "false", "no", "off", "")   # screen premises before drafting
 COMMENT_BAIT = os.environ.get("STORY_COMMENT_BAIT", "1") != "0"    # planted details viewers will call out
 WORKERS = int(os.environ.get("STORY_WORKERS", "3"))  # stories written in parallel
 DEFAULT_WPM = 170         # edge-tts en-GB-RyanNeural measured ~172 wpm at +0%, but rendered videos play faster
@@ -360,6 +362,14 @@ CONTINUITY_SCHEMA = {
         "properties": {"problem": {"type": "string"}, "quote_a": {"type": "string"}, "quote_b": {"type": "string"}},
         "required": ["problem", "quote_a", "quote_b"], "additionalProperties": False}}},
     "required": ["ok", "issues"], "additionalProperties": False,
+}
+PREMISE_CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {"verdicts": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"n": {"type": "number"}, "ok": {"type": "boolean"}, "problem": {"type": "string"}},
+        "required": ["n", "ok", "problem"], "additionalProperties": False}}},
+    "required": ["verdicts"], "additionalProperties": False,
 }
 COMPARE_SCHEMA = {
     "type": "object",
@@ -909,6 +919,45 @@ Return JSON: {{"premises": [{{"premise": "one sentence: who, where, what happens
                 and isinstance(it.get("twist"), str) and it["twist"].strip():
             good.append({"premise": it["premise"].strip(), "twist": it["twist"].strip(), "hook": str(it.get("hook") or "")})
     return good, len(items) - len(good)
+
+
+def check_premises(genre: str, items: list[dict]):
+    """Screen premises for the flaws that sank most rejected drafts: a mechanism that cannot work, or a payoff that
+    can only be summarised. One cheap call for the whole batch. Returns (kept, [(premise, problem)]).
+
+    Any failure of the check keeps every premise: screening must never stop a batch. Horror has its own rules."""
+    if not PREMISE_CHECK or genre == "horror" or not items:
+        return items, []
+    system = "You are a strict story editor screening ideas before anyone writes them. Reply with JSON only."
+    listing = "\n".join(f"{i}. {p['premise']} TWIST: {p['twist']}" for i, p in enumerate(items, 1))
+    user = f"""Screen these {genre} story premises. Mark ok false only for a real, specific flaw:
+- the central mechanism could not work in real life, or only works through magic, hacking or a legal trick that does
+  not exist (a script cannot force a confession; a contract cannot do what the story needs)
+- the payoff would have to be summarised ("and then she was ruined") instead of played out as a scene with a
+  confrontation the narrator is in the room for
+- the twist contradicts the premise, or nothing the narrator does causes the ending
+Most good premises are ok: be strict about mechanics, not about taste.
+
+{listing}
+
+Return JSON: {{"verdicts": [{{"n": 1, "ok": true, "problem": "empty when ok, otherwise one sentence"}}]}}"""
+    try:
+        data = ask_json(system, user, PREMISE_CHECK_SCHEMA, EFFORT["premises"], model=MODELS["premises"], stage="premises")
+        verdicts = data.get("verdicts") if isinstance(data, dict) else None
+        if not isinstance(verdicts, list):
+            return items, []
+        bad = {}
+        for v in verdicts:
+            if isinstance(v, dict) and not to_bool(v.get("ok", True)):
+                n = int(to_score(v.get("n")) or 0)
+                if 1 <= n <= len(items):
+                    bad[n - 1] = str(v.get("problem") or "flawed premise")[:200]
+    except Exception as e:
+        print(f"[warn] premise check skipped -> {type(e).__name__}: {str(e)[:120]}")
+        return items, []
+    if len(bad) == len(items):   # a check that rejects everything is more likely wrong than the whole batch
+        return items, []
+    return ([p for i, p in enumerate(items) if i not in bad], [(items[i], why) for i, why in sorted(bad.items())])
 
 
 def load_samples(genre: str) -> list[str]:
@@ -2179,6 +2228,11 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 continue
             state["streak"] = 0
             stats["bad_premise"] += bad
+            batch, flawed = check_premises(genre, batch)
+            for p, why in flawed:
+                stats["premise_flawed"] += 1
+                audit_event("premise_rejected", reason="premise_flawed", genre=genre, premise=p, problem=why)
+                print(f"[premise] screened out | {p['premise'][:80]} | {why}")
 
             survivors = []
             with lock:
