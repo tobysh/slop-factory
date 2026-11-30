@@ -17,7 +17,7 @@ def load(path=None):
         raise ValueError(f"Cannot read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"{path} must contain a JSON object.")
-    for key in ("local", "models", "narration"):
+    for key in ("local", "local_models", "models", "narration", "video"):
         if key in data and not isinstance(data[key], dict):
             raise ValueError(f"{path}: {key} must be an object.")
     return data
@@ -60,6 +60,8 @@ def install_defaults():
     }
     groups = {
         "local": {"url": "STORY_LOCAL_URL", "model": "STORY_LOCAL_MODEL", "context": "STORY_LOCAL_CONTEXT"},
+        "local_models": {key: f"STORY_LOCAL_MODEL_{key.upper()}" for key in
+                         ("premises", "beats", "write", "repair", "continuity", "score", "compare", "metadata")},
         "narration": {"backend": "VIDEO_TTS", "local_voice": "KOKORO_VOICE",
                       "edge_voice": "VIDEO_VOICE", "rate": "VIDEO_RATE",
                       "speed": "VIDEO_SPEED", "pitch": "VIDEO_PITCH"},

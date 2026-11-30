@@ -54,9 +54,9 @@ class Locations:
 
 
 def _files(folder, pattern):
-    if not folder.is_dir():
+    if folder.is_symlink():
         return []
-    return [p for p in folder.iterdir() if pattern.match(p.name) and p.is_file() and not p.is_symlink()]
+    return [p for root in naming.output_folders(folder) for p in root.iterdir() if pattern.match(p.name) and p.is_file() and not p.is_symlink()]
 
 
 def _has_table(con, name):
@@ -70,7 +70,7 @@ def _count(con, sql):
 def inventory(loc):
     """What a wipe would remove, per category."""
     result = {k: {"label": v, "count": 0, "bytes": 0} for k, v in CATEGORIES.items()}
-    video_files, out_files = _files(loc.videos, VIDEO_FILE), _files(loc.out, OUT_FILE)
+    video_files, out_files = (_files(loc.videos, VIDEO_FILE) + _files(loc.videos / "shorts", VIDEO_FILE) + _files(loc.videos / "parts", VIDEO_FILE)), _files(loc.out, OUT_FILE)
     result["videos"]["count"] = len([p for p in video_files if p.suffix == ".mp4" and ".part" not in p.name])
     result["videos"]["bytes"] = sum(p.stat().st_size for p in video_files)
     result["stories"]["bytes"] = sum(p.stat().st_size for p in out_files)
@@ -161,7 +161,7 @@ def wipe(categories, loc=None, confirm=None, log=print):
         finally:
             con.close()
     if "videos" in chosen:
-        report["files"] += _delete(_files(loc.videos, VIDEO_FILE))
+        report["files"] += _delete((_files(loc.videos, VIDEO_FILE) + _files(loc.videos / "shorts", VIDEO_FILE) + _files(loc.videos / "parts", VIDEO_FILE)))
     if "stories" in chosen:
         report["files"] += _delete(_files(loc.out, OUT_FILE))
     if "usage" in chosen and loc.usage.is_file():

@@ -62,19 +62,46 @@ def _matcher(sid, suffix):
     return re.compile(rf"^{int(sid):05d}(?:-[a-z0-9]+(?:-[a-z0-9]+)*)?{re.escape(suffix)}$")
 
 
+def output_folders(folder):
+    """Known output locations only; never traverse symlinked directories."""
+    folder = Path(folder)
+    if folder.is_symlink():
+        return []
+    found = [folder] if folder.is_dir() else []
+    auxiliary = folder.name in ("shorts", "parts")
+    batches = (folder.parent if auxiliary else folder) / "batches"
+    if batches.is_dir() and not batches.is_symlink():
+        for batch in sorted(batches.iterdir()):
+            if batch.is_symlink() or not batch.is_dir() or not batch.name.startswith("batch-"):
+                continue
+            target = batch / folder.name if auxiliary else batch
+            if target.is_dir() and not target.is_symlink():
+                found.append(target)
+    series = folder / "series"
+    if not auxiliary and series.is_dir() and not series.is_symlink():
+        found += [p for p in sorted(series.iterdir()) if p.is_dir() and not p.is_symlink()
+                  and re.fullmatch(ID_PART, p.name)]
+    return found
+
+
+def part_stem(sid, genre, title, number):
+    return stem(sid, genre, title) + f"-part-{int(number):02d}"
+
+
 def files_for(folder, sid, suffixes=SUFFIXES):
     """Every file in `folder` that belongs to story `sid` (new or old naming), never following symlinks."""
     folder = Path(folder)
-    if not folder.is_dir():
-        return []
     matchers = [_matcher(sid, s) for s in suffixes]
-    return sorted(p for p in folder.iterdir()
+    return sorted(p for root in output_folders(folder) for p in root.iterdir()
                   if p.is_file() and not p.is_symlink() and any(m.match(p.name) for m in matchers))
 
 
 def find(folder, sid, suffix):
     """The file for `sid` with this suffix (e.g. '.mp4'), or None. If there are several, the newest wins."""
     matches = files_for(folder, sid, (suffix,))
+    # A split story's primary video is part 1, regardless of later parts' timestamps.
+    matches = [p for p in matches if p.parent.parent.name != "series"
+               or p.name.endswith("-part-01" + suffix)]
     return max(matches, key=lambda p: p.stat().st_mtime) if matches else None
 
 

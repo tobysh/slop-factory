@@ -71,10 +71,10 @@ class AcceptanceTests(unittest.TestCase):
 
 
 class LocalOvershootTests(unittest.TestCase):
-    def test_prompt_asks_for_more_locally_only(self):
+    def test_local_adjustment_is_clamped_below_short_form_limit(self):
         premise = {'premise': 'A door moves.', 'twist': 'It follows her.'}
         story = {'title': 'The Door', 'body': ' '.join(['w'] * 450), 'comment_bait': []}
-        for backend, expected in [('local', '620 BODY words'), ('api', '404 BODY words')]:
+        for backend, expected in [('local', '526 BODY words'), ('api', '404 BODY words')]:
             with self.subTest(backend=backend), patch.object(se, 'BACKEND', backend), patch.object(se, 'WPM', 170), \
                  patch.object(se, 'LOCAL_WORD_OVERSHOOT', 1.35), patch.object(se, 'ask_json', return_value=story) as ask:
                 se.write_story('horror', premise, 459)

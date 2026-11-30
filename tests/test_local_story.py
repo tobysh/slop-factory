@@ -34,7 +34,8 @@ class LocalStoryTests(unittest.TestCase):
             tracker = se.UsageLog()
             se._usage_context.tracker = tracker
             self.addCleanup(setattr, se._usage_context, 'tracker', None)
-            with patch.object(se, 'BACKEND', 'local'), patch.object(local_story, 'chat', return_value=reply) as chat, \
+            with patch.object(se, 'BACKEND', 'local'), patch.object(se, 'LOCAL_MODELS', {}), \
+                 patch.object(local_story, 'chat', return_value=reply) as chat, \
                  patch.object(se, '_client', None), contextlib.redirect_stdout(io.StringIO()):
                 data = se.ask_json('system', 'user', {'type': 'object'}, 'low', model='claude-example', stage='score')
             self.assertEqual(data, {'ok': True})

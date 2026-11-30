@@ -20,9 +20,15 @@ def check(se, vs):
         try:
             url, model, _ = se.local_story.validate_options(se.LOCAL_URL, se.LOCAL_MODEL, se.LOCAL_CONTEXT)
             models = se.local_story.installed_models(url)
-            installed = model in models or (':' not in model.rsplit('/', 1)[-1] and model + ':latest' in models)
-            add('Story model', 'stories', installed, f'Ollama: {model}',
-                f'Download {model} on the configured Ollama server, then check again. For the project server use: OLLAMA_MODELS="{Path(__file__).resolve().parent / "models" / "ollama"}" ollama pull {model}')
+            assignments = se.local_stage_models()
+            for selected in set(assignments.values()):
+                se.local_story.validate_options(url, selected, se.LOCAL_CONTEXT)
+            missing = [selected for selected in dict.fromkeys(assignments.values())
+                       if selected not in models and not (':' not in selected.rsplit('/', 1)[-1] and selected + ':latest' in models)]
+            detail = 'Ollama: ' + ', '.join(f'{stage}: {selected}' for stage, selected in assignments.items())
+            commands = '; '.join(f'OLLAMA_MODELS="{Path(__file__).resolve().parent / "models" / "ollama"}" ollama pull {selected}' for selected in missing)
+            add('Story model', 'stories', not missing, detail,
+                'Download the missing task models on the configured Ollama server, then check again. For the project server use: ' + commands)
         except (ValueError, RuntimeError) as exc:
             add('Story model', 'stories', False, str(exc), 'Start the app with ./start.sh, or check the Ollama address in Settings.')
     if se.BACKEND == 'api':

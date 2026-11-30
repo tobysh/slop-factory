@@ -2,7 +2,7 @@
   "backend": "local",
   "local": {
     "url": "http://127.0.0.1:11434",
-    "model": "qwen3:8b",
+    "model": "qwen3.6:27b-q4_K_M",
     "context": 16384
   },
   "workers": 1,
@@ -16,6 +16,7 @@
   "continuity": true,
   "engagement": true,
   "comment_bait": true,
+  "wild_bait": 0.65,
   "models": {
     "premises": "claude-sonnet-5-5",
     "beats": "claude-sonnet-5-5",
@@ -32,5 +33,37 @@
     "backend": "kokoro",
     "speed": 1.0,
     "pitch": 0.0
+  },
+  "local_models": {
+    "premises": "gemma4:12b",
+    "beats": "gemma4:12b",
+    "write": "gemma4:12b",
+    "repair": "qwen3.6:27b-q4_K_M",
+    "continuity": "gemma4:12b",
+    "score": "gemma4:12b",
+    "compare": "qwen3:8b",
+    "metadata": "qwen3:8b"
+  },
+  "video": {
+    "font": "Noto Sans",
+    "card": "post",
+    "card_name": "Story Time",
+    "read_title": true,
+    "title_secs": 3.0,
+    "card_width": 0.86,
+    "card_y": 0.5,
+    "card_font_scale": 1.0,
+    "card_background": "#FFFFFF",
+    "card_text": "#111111",
+    "captions": true,
+    "caption_scale": 1.0,
+    "caption_words": 3,
+    "caption_y": 0.5,
+    "caption_y_horizontal": 0.9,
+    "caption_color": "#FFE500",
+    "caption_base_color": "#FFFFFF",
+    "caption_outline_color": "#000000",
+    "caption_outline": 1.0,
+    "caption_animation": true
   }
 }

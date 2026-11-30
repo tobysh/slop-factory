@@ -69,9 +69,13 @@ from pathlib import Path
 import numpy as np
 
 import local_story
+import model_audit
+import functools
+import inspect
 import app_config
 import horror_seeds
 import naming
+import character_names
 
 app_config.install_defaults()
 
@@ -89,6 +93,8 @@ OUT_DIR = Path(os.environ.get("STORY_OUT", "out"))
 BACKEND = os.environ.get("STORY_BACKEND", "api")
 LOCAL_URL = os.environ.get("STORY_LOCAL_URL", "http://127.0.0.1:11434")
 LOCAL_MODEL = os.environ.get("STORY_LOCAL_MODEL", "qwen3:8b")
+LOCAL_STAGES = ("premises", "beats", "write", "repair", "continuity", "score", "compare", "metadata")
+LOCAL_MODELS = {stage: os.environ.get(f"STORY_LOCAL_MODEL_{stage.upper()}", "").strip() for stage in LOCAL_STAGES}
 LOCAL_CONTEXT = int(os.environ.get("STORY_LOCAL_CONTEXT", "16384"))
 LOCAL_TIMEOUT = int(os.environ.get("STORY_LOCAL_TIMEOUT", "900"))
 CLI_TIMEOUT = int(os.environ.get("STORY_CLI_TIMEOUT", "600"))  # seconds per `claude -p` call
@@ -143,9 +149,15 @@ def calibrate_wpm():
         db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, timeout=5)
         try:
             rates = []
-            for f in sorted(out.glob("[0-9]*.json")):
+            folders = [out]
+            batches = out / "batches"
+            if batches.is_dir() and not batches.is_symlink():
+                folders += [p for p in batches.iterdir() if p.name.startswith("batch-") and p.is_dir() and not p.is_symlink()]
+            for f in sorted(p for folder in folders for p in folder.glob("[0-9]*.json") if not p.is_symlink()):
                 try:
                     meta = json.loads(f.read_text(encoding="utf-8"))
+                    if meta.get("series_parts"):
+                        continue  # a part duration cannot calibrate the full story word count
                     row = db.execute("SELECT title, body FROM stories WHERE id=?", (int(meta["story_id"]),)).fetchone()
                     spoken = float(meta["duration"]) - VIDEO_TAIL_SECONDS
                     wpm = len(f"{row[0]} {row[1]}".split()) / (spoken / 60)
@@ -171,7 +183,7 @@ WPM, WPM_SAMPLES = calibrate_wpm()
 LENGTH_TOLERANCE = 0.18   # long-form drafts more than this far from the target word count are rejected
 SHORT_FORM_SECONDS = (62, 176)  # short-form drafts are accepted when the estimated spoken time is in this range
 SHORT_FORM_TARGET_SHARE = (0.6, 1.25)  # ...and the body is within this share of the target word count
-LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.35"))  # local models undershoot: ask for more
+LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.0"))  # neutral by default; short-form adjustments are clamped to accepted bounds
 # Claude overshoots short targets by roughly 15-25% (537-566 words for a 459-word request), so it is asked for less.
 CLAUDE_WORD_FACTOR = float(os.environ.get("STORY_CLAUDE_LENGTH_FACTOR", "0.88"))
 # The video stage speeds narration up to fit under the Shorts limit; a slight speed-up is inaudible, so accept it.
@@ -423,35 +435,74 @@ class UsageLog:
 
 
 def record_usage(stage, model, backend, usage, started, status):
+    model_audit.capture_usage(usage=usage, actual_model=model, backend=backend, stop_reason=status)
     tracker = getattr(_usage_context, "tracker", None)
     if tracker is not None:
         tracker.record(stage, model, backend, usage, time.monotonic() - started, status)
 
 
+def audit_event(kind, **fields):
+    tracker = getattr(_usage_context, "tracker", None)
+    model_audit.append(OUT_DIR, kind, run_id=tracker.run_id if tracker else None,
+                       story_context=getattr(_usage_context, "story_context", None), **fields)
+
+
+def logged_model_call(fn):
+    signature = inspect.signature(fn)
+
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        bound = signature.bind(*args, **kwargs)
+        bound.apply_defaults()
+        values = bound.arguments
+        stage = values.get("stage", "unknown")
+        backend = ("local" if fn.__name__ == "ask_local" else "cli" if fn.__name__ == "ask_cli"
+                   else backend_for_stage(stage))
+        model = (local_model_for_stage(stage) if backend == "local" else
+                 (MODELS.get("write" if stage == "repair" else stage) or MODEL) if backend == "cli"
+                 else values.get("model") or MODEL)
+        tracker = getattr(_usage_context, "tracker", None)
+        with model_audit.call(OUT_DIR, run_id=tracker.run_id if tracker else None, stage=stage,
+                             story_context=getattr(_usage_context, "story_context", None),
+                             backend=backend, model=model, system=values["system"], user=values["user"],
+                             schema=values.get("schema"), max_tokens=values.get("max_tokens"),
+                             effort=values.get("effort"),
+                             local_context=LOCAL_CONTEXT if backend == "local" else None):
+            result = fn(*args, **kwargs)
+            model_audit.capture_response(result)
+            return result
+    return wrapped
+
+
+@logged_model_call
 def ask_cli(system: str, user: str, stage="unknown") -> str:
     """Run Claude Code in print mode. Needs `claude` installed and logged in.
     The prompt goes in on stdin (command-line arguments are limited to about 128 KB), and the
     command runs from an empty temp folder so Claude Code does not pick up project files."""
     env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # force login auth
     prompt = f"{system}\n\n{user}\n\nReply with the requested output only. Do not use any tools."
+    model_audit.capture_usage(cli_prompt=prompt, cli_options={"output_format": "json", "tools_requested": False})
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="storyengine_") as cwd:
         try:
             # Without --model, `claude -p` uses Claude Code's own default (often Opus), ignoring config.json.
-            model = MODELS.get(stage) or MODEL
+            model = MODELS.get("write" if stage == "repair" else stage) or MODEL
             r = subprocess.run(["claude", "-p", "--output-format", "json", "--model", model], input=prompt,
                                capture_output=True, text=True,
                                timeout=CLI_TIMEOUT, env=env, cwd=cwd)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            model_audit.capture_response(str(exc.stdout or ""), stderr=str(exc.stderr or ""))
             record_usage(stage, "cli-default", "cli", None, started, "timeout")
             raise LLMError(f"claude -p timed out after {CLI_TIMEOUT}s")
         except FileNotFoundError:
             raise LLMError("The `claude` command was not found. Install Claude Code and log in, or use STORY_BACKEND=api.")
+    model_audit.capture_response(r.stdout, stderr=r.stderr, returncode=r.returncode)
     try:
         result = json.loads(r.stdout)
     except (ValueError, TypeError):
         record_usage(stage, "cli-default", "cli", None, started, "invalid_cli_response")
         raise LLMError(f"claude -p did not return JSON metadata: {r.stderr[:300]}")
+    model_audit.capture_response(result.get("result", ""), cli_stdout=r.stdout)
     record_usage(stage, ",".join(result.get("modelUsage", {})) or "cli-default", "cli",
                  result.get("usage"), started, "error" if r.returncode or result.get("is_error") else "ok")
     if r.returncode != 0 or result.get("is_error"):
@@ -459,29 +510,59 @@ def ask_cli(system: str, user: str, stage="unknown") -> str:
     return result.get("result", "")
 
 
+LOCAL_STREAM_OBSERVER = None  # Installed only by the web UI during a job.
+
+
+def local_model_for_stage(stage):
+    return LOCAL_MODELS.get(stage) or (LOCAL_MODELS.get("write") if stage == "repair" else None) or LOCAL_MODEL
+
+
+def local_stage_models():
+    """Effective models used by the current backend, in pipeline order."""
+    return {stage: local_model_for_stage(stage) for stage in LOCAL_STAGES if backend_for_stage(stage) == "local"}
+
+
+@logged_model_call
 def ask_local(system, user, max_tokens, schema, stage):
+    selected_model = local_model_for_stage(stage)
     started = time.monotonic()
+    observer, call_id = LOCAL_STREAM_OBSERVER, uuid.uuid4().hex
+    def emit(kind, **fields):
+        if kind == "delta":
+            model_audit.capture_delta(fields.get("text", ""))
+        if observer:
+            try:
+                observer({"type": kind, "call_id": call_id, "stage": stage, "model": selected_model, **fields})
+            except Exception:
+                pass  # Preview failures must never discard a story.
+    emit("start")
+    streaming = {"on_chunk": lambda text: emit("delta", text=text), "cancelled": STOP.is_set} if observer else {}
     try:
-        result = local_story.chat(LOCAL_URL, LOCAL_MODEL, LOCAL_CONTEXT, system, user,
-                                  schema, max_tokens, stage, LOCAL_TIMEOUT)
+        result = local_story.chat(LOCAL_URL, selected_model, LOCAL_CONTEXT, system, user,
+                                  schema, max_tokens, stage, LOCAL_TIMEOUT, **streaming)
     except (RuntimeError, ValueError) as exc:
-        record_usage(stage, LOCAL_MODEL, "local", None, started, "error")
+        record_usage(stage, selected_model, "local", None, started, "error")
+        emit("error", error=str(exc), stopped=STOP.is_set())
         raise LLMError(str(exc)) from exc
     available = 'prompt_eval_count' in result and 'eval_count' in result
     usage = {"input_tokens": result['prompt_eval_count'], "output_tokens": result['eval_count']} if available else None
-    record_usage(stage, result.get("model", LOCAL_MODEL), "local", usage, started, result.get("done_reason", "stop"))
+    record_usage(stage, result.get("model", selected_model), "local", usage, started, result.get("done_reason", "stop"))
+    model_audit.capture_response(result.get('message', {}).get('content'), local_timings={k: result[k] for k in ('total_duration', 'load_duration', 'prompt_eval_duration', 'eval_duration') if k in result})
     if result.get("done_reason") == "length":
+        emit("error", error="Response reached its output limit; the draft will be repaired or retried.")
         raise LLMTruncated("Local model hit its output limit. Try a shorter story or increase the local context size.")
     text = result.get("message", {}).get("content")
     if not isinstance(text, str) or not text.strip():
+        emit("error", error="Local model returned no story text.")
         raise LLMError("Local model returned no story text. Try a model that supports non-thinking responses.")
+    emit("finish", output_tokens=result.get("eval_count"), input_tokens=result.get("prompt_eval_count"))
     return text
 
 
 def backend_for_stage(stage):
     """Hybrid reserves Claude Code for prose, including targeted repairs."""
     if BACKEND == "hybrid":
-        if stage == "write":
+        if stage in ("write", "repair"):
             return "cli"
         if stage in ("premises", "beats", "continuity", "score", "compare", "metadata"):
             return "local"
@@ -489,6 +570,7 @@ def backend_for_stage(stage):
     return BACKEND
 
 
+@logged_model_call
 def ask(system: str, user: str, max_tokens: int = MAX_TOKENS, effort: str | None = None, schema: dict | None = None,
         model: str | None = None, stage: str = "unknown") -> str:
     """Route the stage to its configured backend and return the text.
@@ -522,6 +604,7 @@ def ask(system: str, user: str, max_tokens: int = MAX_TOKENS, effort: str | None
         _warn_once("cfg", f"API rejected effort/structured-output settings ({str(e)[:120]}); retrying without them. "
                           f"If you changed STORY_MODEL, this model may not support them.")
         try:
+            audit_event("model_retry", call_id=model_audit.last_call_id(), reason=str(e), structured_output_disabled=True)
             resp = _client.messages.create(**kwargs)
         except Exception:
             record_usage(stage, model or MODEL, "api", None, started, "error")
@@ -533,6 +616,7 @@ def ask(system: str, user: str, max_tokens: int = MAX_TOKENS, effort: str | None
     record_usage(stage, getattr(resp, "model", model or MODEL), "api",
                  {k: getattr(usage, k, 0) for k in _USAGE_KEYS} if usage is not None else None,
                  started, resp.stop_reason)
+    model_audit.capture_response("".join(b.text for b in resp.content if getattr(b, "type", "") == "text"))
     if resp.stop_reason == "refusal":
         raise LLMRefusal("The model declined to answer this request.")
     if resp.stop_reason == "max_tokens":
@@ -559,15 +643,18 @@ def parse_json(text: str):
 def ask_json(system, user, schema, effort, max_tokens=MAX_TOKENS, validate=None, tries=2, model=None, stage="unknown"):
     """ask() + parse + validate, retrying once on a malformed or truncated reply. Refusals are not retried."""
     last = None
-    for _ in range(tries):
+    for attempt in range(tries):
+        retry_user = user if not attempt else user + f"\nLast reply failed validation: {str(last)[:180]}. Return corrected compact JSON only."
         try:
-            data = parse_json(ask(system, user, max_tokens=max_tokens, effort=effort, schema=schema, model=model, stage=stage))
+            data = parse_json(ask(system, retry_user, max_tokens=max_tokens, effort=effort, schema=schema, model=model, stage=stage))
             if validate:
                 validate(data)
+            audit_event("model_validation", call_id=model_audit.last_call_id(), stage=stage, status="ok")
             return data
         except LLMRefusal:
             raise
         except (ValueError, KeyError, TypeError, LLMTruncated) as e:
+            audit_event("model_validation", call_id=model_audit.last_call_id(), stage=stage, status="error", error_type=type(e).__name__, error=str(e))
             last = e
     raise LLMError(f"No usable reply after {tries} tries: {last}")
 
@@ -670,7 +757,7 @@ def all_premise_embs(db):
 
 
 def all_story_embs(db):
-    return [unblob(r[0]) for r in db.execute("SELECT story_emb FROM stories WHERE status='approved'")]
+    return [unblob(r[0]) for r in db.execute("SELECT story_emb FROM stories WHERE status='approved' AND length(story_emb)>0")]
 
 
 def recent_premises(db, genre, n):
@@ -792,8 +879,15 @@ def pick_samples(samples: list[str], k: int) -> list[str]:
     return random.sample(samples, min(k, len(samples))) if samples else []
 
 
+def name_rule(premise):
+    if not premise.get("character_names"):
+        premise["character_names"] = character_names.draw()
+    return character_names.prompt(premise["character_names"])
+
+
 def plan_beats(genre: str, premise: dict, words: int) -> str:
     """For long stories: a beat-by-beat plan so the story escalates instead of rushing."""
+    cast_rule = name_rule(premise)
     n_beats = max(6, words // 110)
     beats_ending = (horror_seeds.BEATS_ENDING if genre == "horror" else
                     "Use the closing beats for the reveal, its explanation and a brief aftermath with emotional closure.")
@@ -803,6 +897,7 @@ Format: {genre_text(genre)}
 Premise: {premise['premise']}
 Twist/ending: {premise['twist']}
 
+{cast_rule}
 First write a short CAST AND FACTS list: every named character with age and relationship, key places,
 dates, numbers and objects that must stay consistent. Then give one line per beat, numbered "1." "2." and so
 on. Each beat adds a new fact, complication or escalation;
@@ -843,6 +938,12 @@ def engagement_rules(words: int, ending: bool = True) -> str:
     return "\n".join(out) + ("\n" if out else "")
 
 
+CHARACTER_LOGIC_NOTE = (
+    "Preserve intentional hypocrisy, double standards and self-serving narrator logic as character-driven "
+    "comment bait. Do not explain away the irony. Fix contradictory events or broken cause and effect.\n"
+)
+
+
 # The strongest comment magnet for each genre: what makes viewers type "I would have..." or "this person!"
 GENRE_BAIT = {
     "aita": ("an insufferable antagonist: entitled, smug or arrogant, constantly complaining, raising their voice "
@@ -866,7 +967,7 @@ GENRE_BAIT = {
 
 # Chance that a story gets one "wild" detail: outrageous, deadpan, and just believable enough that viewers argue
 # about whether it could really happen. Occasional on purpose, so it stays a surprise.
-WILD_BAIT_CHANCE = float(os.environ.get("STORY_WILD_BAIT", "0.35"))
+WILD_BAIT_CHANCE = float(os.environ.get("STORY_WILD_BAIT", "0.65"))
 WILD_BAIT = {
     "horror": ("one bizarre, oddly specific detail that is never explained and sounds unhinged, which the narrator "
                "insists on flatly (an exact number, an object in the wrong place, something said word for word). "
@@ -887,7 +988,12 @@ WILD_BAIT_DEFAULT = ("one detail so outrageous and specific that viewers argue a
 def wild_rule(genre: str) -> str:
     return (f"- Wild detail (include exactly one): {WILD_BAIT.get(genre, WILD_BAIT_DEFAULT)}. The narrator states it "
             "matter-of-factly and never winks, never says 'you will not believe this' and never claims the story is "
-            "true. It must be harmless, never about politics, religion, race, gender, sexuality, disability or real "
+            "true. Aim for a double take: a shameless demand, an invasive social rule, or a disturbing implication, "
+            "not just a random number or quirky object. Make it change a decision or consequence in the scene. "
+            "For calibration only, invent a fresh equivalent: a flatmate invoices a guest for oxygen used during "
+            "an argument; a wedding invitation requires a deposit against crying; a baby monitor repeats the "
+            "narrator's next sentence before they say it. Match the genre and do not copy these examples. "
+            "Shock comes from audacity, hypocrisy or uncanny timing, never gore or cruelty. It must be harmless, never about politics, religion, race, gender, sexuality, disability or real "
             "people or brands, and it must fit the story rather than break it. Add it to the comment_bait list.\n")
 
 
@@ -902,13 +1008,16 @@ def bait_rules(words: int, genre: str = "", part: str = "", wild: bool = False) 
                 "wild viewers will argue about whether the story is made up")
     main = (f"- Main comment magnet for this genre: {bait}. Keep it believable: real people really "
             "act like this.\n") if bait else ""
+    main += ("- Favour deadpan hypocrisy or double standards the narrator does not notice; let viewers "
+             "spot the irony. Record it in comment_bait.\n")
     main += wild_rule(genre) if wild else ""
-    return main + (f"- Comment magnets: plant {n} small things viewers will feel compelled to comment on, woven naturally "
-            "into the story (never pointed out by the narrator). Pick from: a side character doing something petty "
-            "and infuriating that everyone has experienced (eating labelled leftovers, replying 'k' to a long "
-            "message, reclining fully on a short flight, taking credit at work); a choice by the narrator that is "
-            "debatable, so viewers take sides; an odd name spelling or a tiny, harmless oddity attentive viewers "
-            "will point out; a very subtle nod or easter egg. Keep them everyday and petty: never about politics, "
+    return main + (f"- Comment magnets: plant {n} sharply specific moments that make viewers do a double take, woven naturally "
+            "into the story (never pointed out by the narrator). Prefer a brazen boundary violation delivered "
+            "as normal etiquette, an outrageous justification quoted verbatim, or a narrator decision with "
+            "enough moral friction that viewers take opposing sides. Go beyond generic rude coworkers and "
+            "stolen leftovers: the reaction should be 'they said WHAT?' Give the behaviour a clear motive "
+            "and an immediate consequence. Escalate social audacity, not physical harm; avoid random "
+            "quirkiness, odd name spellings and easter eggs as substitutes for a strong moment. Never about politics, "
             "religion, race, gender, sexuality, disability or real people or brands. They must not break the plot.\n")
 
 
@@ -920,8 +1029,8 @@ def bait_list(d) -> list[str]:
 def bait_note(story: dict) -> str:
     """Tells the checkers which oddities are deliberate, so they are not 'fixed' away."""
     b = story.get("comment_bait") or []
-    return ("\nThese details were planted on purpose for viewers to notice or argue about. Do NOT flag or penalise "
-            "them:\n" + "\n".join(f"- {x}" for x in b) + "\n") if b else ""
+    return CHARACTER_LOGIC_NOTE + (("\nThese details were planted on purpose for viewers to notice or argue about. Do NOT flag or penalise "
+            "them:\n" + "\n".join(f"- {x}" for x in b) + "\n") if b else "")
 
 
 def beat_ranges(beats: str, parts: int):
@@ -935,9 +1044,13 @@ def beat_ranges(beats: str, parts: int):
 
 
 def prompt_words(words):
-    """Body words to ask the model for. Local models undershoot, so they are asked for more than the target."""
+    """Apply backend length adjustments without asking short drafts to exceed accepted limits."""
     factor = LOCAL_WORD_OVERSHOOT if backend_for_stage("write") == "local" else CLAUDE_WORD_FACTOR
-    return round(words * factor)
+    target = round(words * factor)
+    if words <= SHORT_FORM_MAX_WORDS:
+        lo, hi = length_bounds(words)
+        target = max(lo, min(target, hi - 20))  # leave room for the spoken headline
+    return target
 
 
 def spoken_seconds(title, body):
@@ -1004,6 +1117,7 @@ def expand_local_draft(story, words, context, schema):
 def write_long_story(genre: str, premise: dict, words: int, notes: str = "", beats: str = "",
                      samples: list[str] = (), wild: bool = False) -> dict:
     """Write a long story part by part. Each part sees the whole plan and everything written so far."""
+    cast_rule = name_rule(premise)
     parts = max(2, math.ceil(words / PART_WORDS))
     per = words // parts
     ranges = beat_ranges(beats, parts)
@@ -1036,7 +1150,7 @@ def write_long_story(genre: str, premise: dict, words: int, notes: str = "", bea
 Format: {genre_text(genre)}
 Premise: {premise['premise']}
 Twist/ending: {premise['twist']}
-
+{cast_rule}
 Full plan (keep every name, age, number and fact exactly as listed):
 {beats}
 
@@ -1066,7 +1180,7 @@ Return JSON: {{"body": "this part of the story only"{bait_json}}}""")
             title = d["title"].strip()
         body_parts.append(d["body"].strip())
         bait += bait_list(d)
-    return {"title": title, "body": "\n\n".join(body_parts), "comment_bait": list(dict.fromkeys(bait))[:6]}
+    return {"title": title, "body": "\n\n".join(body_parts), "comment_bait": list(dict.fromkeys(bait))[:6], "character_names": list(premise["character_names"])}
 
 
 def check_continuity(story: dict, genre: str = "") -> list[str]:
@@ -1141,6 +1255,7 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
         "You are a story writer whose scripts are read aloud by a text-to-speech "
         "voice over video. Reply with JSON only."
     )
+    cast_rule = name_rule(premise)
     minutes = words / WPM
     revise = ""
     if previous:
@@ -1176,6 +1291,7 @@ Premise: {premise['premise']}
 Twist/ending: {premise['twist']}
 Suggested opening line: {premise.get('hook', '')}
 {examples}{plan}{revise}
+{cast_rule}
 Rules:
 - LENGTH: about {prompt_words(words)} BODY words, excluding the title. It is read aloud, about {minutes:.1f} minutes.
   Hard limits: at least {length_bounds(words)[0]} and never more than {min(length_bounds(words)[1], prompt_words(words) + round(words * 0.1))} body words;
@@ -1193,7 +1309,7 @@ Return JSON: {{"title": "the headline", "body": "the story text, not repeating t
     story = ask_json(system, user, STORY_SCHEMA, EFFORT["write"], max_tokens=max(MAX_TOKENS, int(words * 8)), model=MODELS["write"], stage="write",
                      validate=lambda d: need_text(d, "title", "body"))
     story = expand_local_draft(story, words, user, STORY_SCHEMA)
-    return {"title": story["title"].strip(), "body": story["body"].strip(), "comment_bait": bait_list(story)}
+    return {"title": story["title"].strip(), "body": story["body"].strip(), "comment_bait": bait_list(story), "character_names": list(premise["character_names"])}
 
 
 HOOK_MAX_WORDS = 20   # the prompt asks for twelve; this only catches openings that clearly ignore it
@@ -1235,43 +1351,111 @@ def worth_repairing(scores):
             and sum(v < PASS_MEAN for v in values) <= 2)
 
 
-def repair_story(genre, story, words, feedback, allow_none=False):
-    """Request exact text substitutions instead of regenerating the full draft.
-    allow_none: the editor may return no edits when the reported issues are not real problems."""
+def repair_units(text):
+    """Stable sentence spans; keep original whitespace outside replaced ranges."""
+    spans, start = [], 0
+    for gap in re.finditer(r'(?<=[.!?])\s+|(?<=[.!?]["”’])\s+|\n[ \t]*\n+', text):
+        if gap.start() > start:
+            spans.append((start, gap.start()))
+        start = gap.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def shorten_story(genre, story, words):
+    """An overlong draft needs deletion IDs, not another copy of its prose."""
+    spans = repair_units(story["body"])
+    lo, hi = length_bounds(words, story["title"])
+    numbered = "\n".join(f"[{i}; {len(story['body'][a:b].split())}w] {story['body'][a:b]}"
+                         for i, (a, b) in enumerate(spans, 1))
+    current = len(story["body"].split())
+    schema = {"type": "object", "properties": {"drop": {"type": "array", "items": {"type": "integer"}}},
+              "required": ["drop"], "additionalProperties": False}
+
+    def apply(data):
+        drop = data.get("drop") if isinstance(data, dict) else None
+        if (not isinstance(drop, list) or not drop or any(type(i) is not int for i in drop)
+                or len(set(drop)) != len(drop) or any(i <= 1 or i >= len(spans) for i in drop)):
+            raise ValueError("Delete unique interior sentence IDs; preserve the hook and ending")
+        body = story["body"]
+        for i in sorted(drop, reverse=True):
+            left = spans[i - 1][0]
+            right = spans[i][0]  # include the separator following the deleted sentence
+            body = body[:left] + body[right:]
+        if not length_ok(words, story["title"], body):
+            raise ValueError("Selected deletions do not meet the accepted length")
+        return dict(story, body=body)
+
+    prompt = (f"Shorten this {genre} story by deleting redundant sentences only. It has {current} body words; "
+              f"remove at least {current-hi} and at most {current-lo}. Preserve the hook, ending, plot, dialogue "
+              "logic and planted details. Prefer the fewest cuts that fit. Return ONLY sentence IDs to delete "
+              'as compact JSON {"drop":[2,5]}. No old text, replacement prose, explanation or scores. '
+              "Never delete the first or last sentence.\n" + bait_note(story)
+              + f"TITLE: {story['title']}\n{numbered}")
+    data = ask_json("You are a precise story editor. Reply with sentence IDs only in JSON.", prompt,
+                    schema, EFFORT["write"], max_tokens=512, tries=1, model=MODELS["write"],
+                    stage="repair", validate=apply)
+    return apply(data)
+
+
+def repair_story(genre, story, words, feedback, allow_none=False, shorten=False):
+    """Return replacement text for numbered ranges without echoing the old prose."""
+    if shorten:
+        return shorten_story(genre, story, words)
     least = 0 if allow_none else 1
+    spans = {"title": [(0, len(story["title"]))], "body": repair_units(story["body"])}
     schema = {"type": "object", "properties": {"edits": {"type": "array", "minItems": least, "maxItems": 6,
               "items": {"type": "object", "properties": {
                   "field": {"type": "string", "enum": ["title", "body"]},
-                  "old": {"type": "string"}, "new": {"type": "string"}},
-                  "required": ["field", "old", "new"], "additionalProperties": False}}},
+                  "start": {"type": "integer", "minimum": 1}, "end": {"type": "integer", "minimum": 1},
+                  "new": {"type": "string"}},
+                  "required": ["field", "start", "end", "new"], "additionalProperties": False}}},
               "required": ["edits"], "additionalProperties": False}
+
     def apply(data):
         edits = data.get("edits") if isinstance(data, dict) else None
         if not isinstance(edits, list) or not least <= len(edits) <= 6:
             raise ValueError("Expected one to six edits")
-        result = dict(story)
+        changes = {"title": [], "body": []}
         for edit in edits:
             if not isinstance(edit, dict):
                 raise ValueError("Invalid edit")
-            field, old, new = edit.get("field"), edit.get("old"), edit.get("new")
-            if field not in ("title", "body") or not isinstance(old, str) or not old or not isinstance(new, str):
-                raise ValueError("Invalid edit fields")
-            if result[field].count(old) != 1 or old == new:
-                raise ValueError("Each edit must change one unique exact passage")
-            result[field] = result[field].replace(old, new, 1)
+            field, start, end, new = (edit.get(k) for k in ("field", "start", "end", "new"))
+            if (field not in spans or type(start) is not int or type(end) is not int
+                    or not 1 <= start <= end <= len(spans[field]) or not isinstance(new, str)):
+                raise ValueError("Invalid edit range")
+            left, right = spans[field][start - 1][0], spans[field][end - 1][1]
+            if story[field][left:right] == new:
+                raise ValueError("Each edit must change its passage")
+            changes[field].append((left, right, new))
+        result = dict(story)
+        for field, replacements in changes.items():
+            ordered = sorted(replacements)
+            if any(previous[1] > current[0] for previous, current in zip(ordered, ordered[1:])):
+                raise ValueError("Edit ranges must not overlap")
+            for left, right, new in reversed(ordered):
+                result[field] = result[field][:left] + new + result[field][right:]
         if not result["title"].strip() or not result["body"].strip():
             raise ValueError("Repair cannot empty the story")
         return result
+
+    numbered = "\n".join(f"[{i}] {story['body'][left:right]}" for i, (left, right) in enumerate(spans["body"], 1))
     user = (f"Make minimal edits to this {genre} story. Target body length: {words} words. "
             "Preserve the plot, voice, and all strong passages. Fix only the editor's issues. "
-            "Return one to six exact text substitutions as edits with field (title or body), old, new. "
-            "Each old passage must occur exactly once. Do not return the full story. To shorten, cut or "
-            "tighten whole sentences; to lengthen, extend existing scenes.\n"
+            "Return one to six edits with field (title or body), start and end (inclusive numbered units), "
+            "and new (replacement text only). Never repeat the old passage. Unit numbers refer to the ORIGINAL "
+            "story; ranges must not overlap. Use an empty new string to delete a range. "
+            "For a single sentence set start=end. Never include unit labels in new. "
+            "To shorten, delete redundant sentences or replace a range with a tighter version; "
+            "to lengthen, extend an existing scene. Do not rewrite unaffected passages.\n"
             + ("The feedback comes from an automatic checker that is often wrong. Fix only issues that are "
                "real problems for a listener; if none are, return an empty edits list.\n" if allow_none else "")
-            + f"Editor feedback: {feedback}\nTITLE: {story['title']}\nBODY: {story['body']}")
-    data = ask_json("You are a careful copy editor. Reply with JSON only.", user, schema,
-                    EFFORT["write"], max_tokens=2048, model=MODELS["write"], stage="write", validate=apply)
+            + bait_note(story)
+            + (character_names.prompt(story["character_names"]) if story.get("character_names") else "")
+            + f"Editor feedback: {feedback}\nTITLE [1]: {story['title']}\nBODY:\n{numbered}")
+    data = ask_json("You are a careful copy editor. Reply with compact JSON only, without commentary.", user, schema,
+                    EFFORT["write"], max_tokens=2048, tries=1, model=MODELS["write"], stage="repair", validate=apply)
     return apply(data)
 
 
@@ -1280,6 +1464,7 @@ below 5 = weak). Most drafts should NOT get 8+.
 - hook: do the first two sentences stop a scroll? They must be shocking, specific and raise a question the
   listener needs answered. Score 4 or below if the story opens with scene-setting, background, a greeting, a
   general statement or a quiet observation; give 7 or more only if a stranger would stop swiping.
+  An outcome-first cold open is intentional: never penalise it merely for showing a consequence before the backstory.
 - twist: is the ending surprising yet earned, and not a cliche?
 - pacing: no filler or repetition, escalates steadily across ~{words} words, holds attention to the end
 - voice: natural spoken rhythm, distinct character voices, sharp direct dialogue; speakers and
@@ -1379,6 +1564,7 @@ def judge_vs_sample(genre: str, story: dict, sample: str):
                 "Speaker turns, scene transitions and cause and effect must be clear to someone listening.\n"
                 "Prefer a resolved ending with an explained motive and a brief aftermath to an unexplained\n"
                 "cliffhanger. Do not reward incoherent shock or implausible twists. Ignore differences in length.")
+    criteria += "\n" + CHARACTER_LOGIC_NOTE
     user = f"""Two stories in this format follow: {genre_text(genre)}
 Decide which is the stronger piece to be read aloud: hook, twist, voice, specificity, pacing and how
 memorable it is. {criteria}
@@ -1408,16 +1594,26 @@ def pairwise_gate(genre: str, story: dict, samples: list[str]):
     if k <= 0:
         return True, None, ""
     wins, why = 0, []
+    needed = min(PAIRWISE_MIN_WINS, k)
+    if needed <= 0:
+        return True, None, ""
+    played = 0
     for s in random.sample(samples, k):
         won, reason = judge_vs_sample(genre, story, s)
         wins += won
+        played += 1
         if not won and reason:
             why.append(reason)
-    return wins >= min(PAIRWISE_MIN_WINS, k), f"{wins}/{k}", " ".join(why)
+        if wins >= needed or wins + k - played < needed:
+            break
+    return wins >= needed, f"{wins}/{played}", " ".join(why)
 
 
 # ----------------------------------------------------------------- saving
 def save_approved(db, genre, premise, story, scores, p_emb, s_emb) -> int:
+    scores = dict(scores or {})
+    if premise.get("character_names"):
+        scores["character_names"] = list(premise["character_names"])
     cur = db.execute(
         "INSERT INTO stories (created, genre, premise, twist, title, body, status, scores, "
         "premise_emb, story_emb) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -1438,11 +1634,15 @@ def save_approved(db, genre, premise, story, scores, p_emb, s_emb) -> int:
         )
     )
     (OUT_DIR / f"{name}.txt").write_text(story["body"] + "\n")
+    audit_event("story_outcome", story_id=sid, status="approved", genre=genre, premise=premise, story=story, scores=scores)
     return sid
 
 
 def save_rejected(db, genre, premise, story, scores, reason, p_emb, s_emb):
     """Keep rejected drafts (status 'rejected:<reason>') so thresholds can be tuned against real data."""
+    scores = dict(scores or {})
+    if premise.get("character_names"):
+        scores["character_names"] = list(premise["character_names"])
     db.execute(
         "INSERT INTO stories (created, genre, premise, twist, title, body, status, scores, premise_emb, story_emb) "
         "VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -1450,6 +1650,8 @@ def save_rejected(db, genre, premise, story, scores, reason, p_emb, s_emb):
          f"rejected:{reason}", json.dumps(scores or {}), blob(p_emb), blob(s_emb) if s_emb is not None else b""),
     )
     db.commit()
+    audit_event("story_outcome", story_id=db.execute("SELECT last_insert_rowid()").fetchone()[0],
+                status=f"rejected:{reason}", genre=genre, premise=premise, story=story, scores=scores)
 
 
 def parse_story_file(text: str):
@@ -1480,8 +1682,8 @@ def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH):
             warnings.append(f"This looks very similar to a story already in the library (similarity {sim:.2f}).")
         words = len(body.split()) + len(title.split())
         if words / WPM > 2.95:
-            warnings.append(f"About {words / WPM:.1f} minutes read aloud: the video stage speeds it up to fit under "
-                            f"three minutes, by up to 35%; beyond that it is too long for Shorts/Reels.")
+            warnings.append(f"About {words / WPM:.1f} minutes read aloud: longer than a three-minute Short. "
+                            "Choose full length, split parts or a Short/full-video pair when rendering.")
         sid = save_approved(db, genre, {"premise": f"(your story) {title}", "twist": ""}, {"title": title, "body": body},
                             {"source": "imported"}, emb.embed(title), s_vec)
     finally:
@@ -1507,13 +1709,16 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         workers = 2
     if BACKEND in ("local", "hybrid"):
         workers = 1
-        local_story.validate_options(LOCAL_URL, LOCAL_MODEL, LOCAL_CONTEXT)
+        for selected_model in set(local_stage_models().values()):
+            local_story.validate_options(LOCAL_URL, selected_model, LOCAL_CONTEXT)
+        print("Local task models: " + ", ".join(f"{stage}={model}" for stage, model in local_stage_models().items()))
         if BACKEND == "hybrid":
             print(f"Hybrid mode: {LOCAL_MODEL} for planning and checks; Claude Code for writing and repairs. One story at a time.")
         else:
             print(f"Local mode: {LOCAL_MODEL} via {LOCAL_URL}; one story at a time. No Claude usage.")
     usage_log = UsageLog()
     _usage_context.tracker = usage_log
+    audit_event("run_started", genre=genre, count=count, words=words, backend=BACKEND, workers=workers)
     emb = get_embedder()
     db = open_db(db_path)
     lock = threading.Lock()  # guards the database, the indexes, the stats, and the check-then-save step
@@ -1521,8 +1726,15 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     stats = Counter()
     state = {"streak": 0}  # consecutive API/network failures
     samples = load_samples(genre)
+    style_samples = [sample for sample in samples if len(sample.split()) <= max(250, words * 1.25)]
+    if backend_for_stage("write") == "local":
+        style_samples = pick_samples(style_samples, 1)
     sample_embs = [emb.embed(t) for t in samples]
     story_embs = all_story_embs(db)
+    recent_names = set()
+    for body, raw_scores in db.execute("SELECT body, scores FROM stories ORDER BY id DESC LIMIT 100"):
+        recent_names.update(re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)*", body or ""))
+        recent_names.update(json.loads(raw_scores or "{}").get("character_names", []))
     index = NgramIndex()
     for sid, body in db.execute("SELECT id, body FROM stories WHERE status='approved'").fetchall():
         index.add(sid, body)
@@ -1558,9 +1770,13 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
 
     def process(p, p_vec) -> bool:
         """Write, check, score and (if good) save one story. Slow model calls happen outside the lock."""
+        p = dict(p)
+        with lock:
+            p["character_names"] = character_names.draw(avoid=recent_names)
+            recent_names.update(p["character_names"])
         story, notes = None, ""
         rejection_history = []
-        repair_pending, repair_used = False, False
+        repair_pending, repair_used = False, set()
         wild = COMMENT_BAIT and random.random() < WILD_BAIT_CHANCE   # one decision per story, kept across rewrites
         if wild:
             print("[note] This story gets a wild comment-bait detail")
@@ -1583,22 +1799,24 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if STOP.is_set():
                 return False
             if repair_pending:
-                repair_pending, repair_used, skip_continuity = False, True, False
+                repair_used.add(repair_kind)
+                repair_pending, skip_continuity = False, False
                 print(f"[repair] Applying small edits | draft {draft}/{max_drafts}")
                 try:
-                    story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity")
+                    story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity",
+                                         shorten=repair_kind == "length" and len(story["body"].split()) > length_bounds(words, story["title"])[1])
                     skip_continuity = repair_kind == "continuity"
                 except (LLMError, ValueError) as exc:
                     print(f"[repair] Could not apply edits: {exc}; falling back to rewrite")
                     if STOP.is_set():
                         return False
                     story = write_story(genre, p, words, notes, story["body"], beats,
-                                        pick_samples(samples, SAMPLES_PER_PROMPT), wild=wild)
+                                        pick_samples(style_samples, SAMPLES_PER_PROMPT), wild=wild)
             else:
                 skip_continuity = False
                 print(f"[stage] Writing draft {draft}/{max_drafts} | {p['premise'][:100]}")
                 story = write_story(genre, p, words, notes, story["body"] if story else "", beats,
-                                    pick_samples(samples, SAMPLES_PER_PROMPT), wild=wild)
+                                    pick_samples(style_samples, SAMPLES_PER_PROMPT), wild=wild)
 
             wc = len(story["body"].split())
             if not length_ok(words, story["title"], story["body"]):
@@ -1612,7 +1830,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 notes = (f"Draft is {wc} words ({spoken}), i.e. body of {lo}-{hi} words: "
                          f"{direction}: {change}. Keep everything that works.")
                 # Close misses are edited to length; rewriting from scratch rarely lands nearer.
-                repair_pending = (not repair_used and draft < max_drafts
+                repair_pending = ("length" not in repair_used and draft < max_drafts
                                   and lo * (1 - LENGTH_REPAIR_SLACK) <= wc <= hi * (1 + LENGTH_REPAIR_SLACK))
                 repair_kind = "length"
                 reject("wrong_length", p, p_vec, story, feedback=notes)
@@ -1624,7 +1842,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 notes = (weak + " Change only the opening: start on the single most shocking, specific moment, in twelve "
                          "words or fewer, followed by a sentence that raises the stakes. Keep everything else.")
                 # A one-sentence edit is far cheaper than a rewrite, so it gets the repair when it is still available.
-                repair_pending = not repair_used and draft < max_drafts
+                repair_pending = "hook" not in repair_used and draft < max_drafts
                 repair_kind = "hook"
                 reject("weak_hook", p, p_vec, story, feedback=notes)
                 explain_rejection("weak_hook", notes)
@@ -1644,7 +1862,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 issues = check_continuity(story, genre)
                 if issues:
                     notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
-                    repair_pending, repair_kind = not repair_used and draft < max_drafts, "continuity"
+                    repair_pending, repair_kind = "continuity" not in repair_used and draft < max_drafts, "continuity"
                     reject("continuity", p, p_vec, story, {"continuity_issues": issues}, s_vec, feedback=notes)
                     explain_rejection("continuity", notes)
                     continue
@@ -1654,7 +1872,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if not passes(scores):
                 detail = score_failure_reason(scores)
                 notes = detail
-                repair_pending = not repair_used and draft < max_drafts and worth_repairing(scores)
+                repair_pending = "score" not in repair_used and draft < max_drafts and worth_repairing(scores)
                 repair_kind = "score"
                 reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
                 explain_rejection("scored_too_low", detail)
@@ -1702,6 +1920,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     def safe_process(p, v) -> bool:
         """One bad reply, timeout or network error must not end the batch."""
         _usage_context.tracker = usage_log
+        _usage_context.story_context = {"genre": genre, "premise": p}
         try:
             ok = process(p, v)
             with lock:
@@ -1721,6 +1940,9 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 state["streak"] += 1
             print(f"[error] {p['premise'][:60]}... -> {type(e).__name__}: {str(e)[:200]}")
             return False
+        finally:
+            _usage_context.story_context = None
+            _usage_context.tracker = None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while made < count and attempts < count * 6 and not STOP.is_set():
@@ -1731,7 +1953,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             try:
                 with lock:
                     avoid = recent_premises(db, genre, RECENT_PREMISES_IN_PROMPT)
-                batch, bad = propose_premises(genre, min(PREMISE_BATCH_MAX, max(5, count * 2)), avoid)
+                batch, bad = propose_premises(genre, min(PREMISE_BATCH_MAX, max(2, (count - made) + workers)), avoid)
             except Exception as e:
                 stats["premise_errors"] += 1
                 state["streak"] += 1
@@ -1746,6 +1968,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 for p in batch:
                     v = emb.embed(f"{p['premise']} Twist: {p['twist']}")
                     if max_sim(v, known) > PREMISE_SIM_MAX:
+                        audit_event("premise_rejected", reason="premise_too_similar", genre=genre, premise=p)
                         stats["premise_too_similar"] += 1
                         continue
                     known.append(v)  # also guards against duplicates inside this batch
@@ -1775,6 +1998,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     print(f"\nDone: {made}/{count} approved. Filter stats: {dict(stats)}")
     db.close()
     usage_log.summary(made)
+    audit_event("run_finished", approved=made, requested=count, filters=dict(stats), stopped=STOP.is_set())
     _usage_context.tracker = None
     return made
 

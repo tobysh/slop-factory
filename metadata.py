@@ -186,11 +186,13 @@ def main(argv=None):
     if not (args.id or args.all):
         ap.error("give --id N [N ...] or --all")
     video_dir = Path(os.environ.get("VIDEO_OUT", ROOT / "videos"))
+    import naming
+    folders = naming.output_folders(video_dir) + naming.output_folders(video_dir / "shorts") + naming.output_folders(video_dir / "parts")
     cfg = settings()
     db = sqlite3.connect(f"file:{se.DB_PATH}?mode=ro", uri=True)
     done = 0
     try:
-        for path in sorted(video_dir.glob("[0-9]*.json")):
+        for path in sorted(p for folder in folders for p in folder.glob("[0-9]*.json") if not p.is_symlink()):
             try:
                 meta = json.loads(path.read_text(encoding="utf-8"))
                 sid = int(meta["story_id"])

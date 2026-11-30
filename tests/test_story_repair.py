@@ -14,7 +14,7 @@ import story_engine as se
 class StoryRepairTests(unittest.TestCase):
     def test_small_edits_preserve_untouched_text(self):
         story = {'title': 'The Door', 'body': 'I opened it. He laughed.', 'comment_bait': ['a key']}
-        edits = {'edits': [{'field': 'body', 'old': 'He laughed.', 'new': 'My brother laughed.'}]}
+        edits = {'edits': [{'field': 'body', 'start': 2, 'end': 2, 'new': 'My brother laughed.'}]}
         with patch.object(se, 'ask_json', return_value=edits) as ask:
             result = se.repair_story('horror', story, 80, 'Identify speaker')
         self.assertEqual(result['body'], 'I opened it. My brother laughed.')
@@ -23,7 +23,7 @@ class StoryRepairTests(unittest.TestCase):
         self.assertEqual(ask.call_args.kwargs['max_tokens'], 2048)
 
     def test_ambiguous_edits_are_rejected(self):
-        with patch.object(se, 'ask_json', return_value={'edits': [{'field': 'body', 'old': 'Hi.', 'new': 'Hello.'}]}):
+        with patch.object(se, 'ask_json', return_value={'edits': [{'field': 'body', 'start': 9, 'end': 9, 'new': 'Hello.'}]}):
             with self.assertRaises(ValueError):
                 se.repair_story('horror', {'title': 'Hello', 'body': 'Hi. Hi.'}, 80, 'Fix voice')
 

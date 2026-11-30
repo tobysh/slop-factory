@@ -92,6 +92,22 @@ class MakeVideoTests(unittest.TestCase):
     def run_video(self, sid, args=None):
         return vs.make_video(sid, args or make_args(), "cpu", [], [Path("f.mp4")], {}, [], random.Random(1))
 
+    def test_disabling_fit_keeps_configured_speed_even_for_near_miss(self):
+        sid = self.add_story("{}")
+        args = make_args(tts="kokoro", max_seconds=0, speed=1.3)
+        with patch.object(vs, "duration", return_value=190), \
+             patch.object(vs, "style_voice", return_value=(Path("voice.wav"), [])) as style, \
+             patch.object(vs, "voiced") as revoice, \
+             patch.object(vs, "whisper_words", return_value=[]), \
+             patch.object(vs, "render", side_effect=lambda *a, **k: Path(a[8]).write_bytes(b"v")):
+            out = self.run_video(sid, args)
+        style.assert_called_once()
+        self.assertEqual(style.call_args.args[2], 1.3)
+        revoice.assert_not_called()
+        meta = json.loads(out.with_suffix(".json").read_text())
+        self.assertEqual(meta["voice_speed"], 1.3)
+        self.assertFalse(meta["shorts_eligible"])
+
     def test_render_failure_leaves_nothing(self):
         sid = self.add_story("{}")
 

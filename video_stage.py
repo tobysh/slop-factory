@@ -53,6 +53,7 @@ are timed by estimate, which drifts a little on long stories. Install it for rea
 """
 
 import argparse
+import copy
 import asyncio
 import json
 import math
@@ -74,6 +75,9 @@ import story_engine as se
 import local_narration as local_tts
 import metadata
 import naming
+import video_appearance
+
+APPEARANCE = video_appearance.validate(se.app_config.DEFAULTS.get("video", {}))
 
 NARRATION = {
     "backend": os.environ.get("VIDEO_TTS", "kokoro" if local_tts.ready() else "edge"),
@@ -494,34 +498,51 @@ def chunk_words(words, max_words, max_chars):
 
 
 def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", title_secs: float = 0.0,
-             speed: float = 1.0) -> str:
+             speed: float = 1.0, appearance=None, end_limit=None) -> str:
+    style = APPEARANCE if appearance is None else appearance
+    font = style["font"] if font == "Noto Sans" else font
     size = int(W * 0.095) if vertical else int(H * 0.069)  # big, short-form style captions
     tsize = int(W * 0.055) if vertical else int(H * 0.055)
+    size = max(12, round(size * style["caption_scale"]))
+    tsize = max(12, round(tsize * style["card_font_scale"]))
+    color = video_appearance.ass_color(style["caption_color"])
+    base_color = video_appearance.ass_color(style["caption_base_color"])
+    outline_color = video_appearance.ass_color(style["caption_outline_color"])
+    title_color = video_appearance.ass_color(style["card_text"])
+    title_bg = video_appearance.ass_color(style["card_background"])
+    stroke = round(max(3, size // 14) * style["caption_outline"], 1)
     align, margin_v = (5, 0) if vertical else (2, int(H * 0.08))
     max_words, max_chars = (3, 18) if vertical else (6, 36)
+    max_words = style["caption_words"] if vertical else min(12, style["caption_words"] * 2)
+    max_chars = max(18 if vertical else 36, max_words * 6)
     if speed >= 1.25:   # a fast voice needs shorter caption chunks to stay readable
-        max_words, max_chars = (2, 14) if vertical else (4, 28)
+        max_words = max(1, max_words - (1 if vertical else 2))
+        max_chars = max(14 if vertical else 28, max_words * 6)
     head = (
         f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font},{size},&H0000E5FF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,"
-        f"{max(3, size // 14)},2,{align},60,60,{margin_v},1\n"
+        f"Style: Default,{font},{size},{color},{base_color},{outline_color},&H64000000,-1,0,0,0,100,100,0,0,1,"
+        f"{stroke},2,{align},60,60,{margin_v},1\n"
         # Title card: white on a translucent box, top centre, clear of the platforms' top bar
-        f"Style: Title,{font},{tsize},&H00FFFFFF,&H00FFFFFF,&H50000000,&H50000000,-1,0,0,0,100,100,0,0,3,"
+        f"Style: Title,{font},{tsize},{title_color},{title_color},{title_bg},{title_bg},-1,0,0,0,100,100,0,0,3,"
         f"{max(8, tsize // 4)},0,8,80,80,{int(H * (0.13 if vertical else 0.06))},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     clean = lambda w: re.sub(r"[{}\\]", "", w)
     chunks = chunk_words(words, max_words, max_chars)
     lines = []
-    for i, ch in enumerate(chunks):
+    for i, ch in enumerate(chunks if style["captions"] else []):
         start = ch[0][1]
+        if end_limit is not None and start >= end_limit:
+            continue
         end = ch[-1][2] + 0.08
         if i + 1 < len(chunks):
             end = min(end, chunks[i + 1][0][1])
         end = max(end, start + 0.1)
+        if end_limit is not None:
+            end = min(end, end_limit)
         parts = []
         for j, (w, s, e) in enumerate(ch):
             nxt = ch[j + 1][1] if j + 1 < len(ch) else end
@@ -535,7 +556,11 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         pop = (f"{{\\fscx96\\fscy96\\fad({min(45, peak_ms)},0)"
                f"\\t(0,{peak_ms},\\fscx102\\fscy102)"
                f"\\t({peak_ms},{settle_ms},\\fscx100\\fscy100)}}")
-        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,{pop}{' '.join(parts)}")
+        if not style["caption_animation"]:
+            pop = ""
+        y = round(H * style["caption_y" if vertical else "caption_y_horizontal"])
+        position = f"{{\\an5\\pos({W // 2},{y})}}"
+        lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,{position}{pop}{' '.join(parts)}")
     if title and title_secs > 0:
         # WrapStyle 2 disables automatic wrapping, so break the title by hand
         tl = textwrap.wrap(clean(title), 22 if vertical else 40)
@@ -543,7 +568,7 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
             tl = tl[:4]
             tl[-1] += "..."
         wrapped = "\\N".join(tl)
-        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(title_secs)},Title,,0,0,0,,{{\\fad(120,350)}}{wrapped}")
+        lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(title_secs)},Title,,0,0,0,,{{\\an5\\pos({W // 2},{round(H * style['card_y'])})\\fad(120,350)}}{wrapped}")
     return head + "\n".join(lines) + "\n"
 
 
@@ -557,15 +582,16 @@ def find_font(pattern: str):
         return None
 
 
-def make_card(title: str, W: int, name: str, out: Path):
+def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     """Draw the social-post style headline card as a transparent PNG. Returns the path, or None without pillow."""
     try:
         from PIL import Image, ImageDraw, ImageFilter, ImageFont
     except ImportError:
         return None
+    style = APPEARANCE if appearance is None else appearance
     u = W / 1080  # every size below is for a 1080 px wide video
-    cw, pad = int(W * 0.86), int(34 * u)
-    heavy, bold = find_font("Noto Sans:black") or find_font("sans:bold"), find_font("sans:bold")
+    cw, pad = int(W * style["card_width"]), int(34 * u)
+    heavy, bold = find_font(style["font"] + ":bold") or find_font("sans:bold"), find_font(style["font"] + ":bold")
 
     def font(path, size):
         try:
@@ -575,7 +601,7 @@ def make_card(title: str, W: int, name: str, out: Path):
 
     # headline: heavy type, shrunk until it fits in seven lines
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    for size in range(int(56 * u), int(36 * u) - 1, -2):
+    for size in range(max(12, int(56 * u * style["card_font_scale"])), max(10, int(36 * u * style["card_font_scale"])) - 1, -2):
         f_title = font(heavy, size)
         lines, cur = [], ""
         for word in title.split():
@@ -602,7 +628,7 @@ def make_card(title: str, W: int, name: str, out: Path):
     img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(int(14 * u))))
     d = ImageDraw.Draw(img)
     x0, y0 = sh_pad, sh_pad
-    d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), int(28 * u), fill=(255, 255, 255, 255))
+    d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), int(28 * u), fill=style["card_background"])
 
     # avatar: assets/avatar.png, or a coloured circle with the first letter of the name
     ax, ay = x0 + pad, y0 + pad
@@ -625,7 +651,7 @@ def make_card(title: str, W: int, name: str, out: Path):
     # name
     nx = ax + av + int(22 * u)
     f_name = font(bold, int(38 * u))
-    d.text((nx, ay + int(6 * u)), name, font=f_name, fill=(17, 17, 17), anchor="lt")
+    d.text((nx, ay + int(6 * u)), name, font=f_name, fill=style["card_text"], anchor="lt")
 
     # award row (colour emoji font only renders at size 109, so draw large and shrink)
     emoji_font = find_font("Noto Color Emoji")
@@ -645,7 +671,7 @@ def make_card(title: str, W: int, name: str, out: Path):
     # headline
     ty = y0 + pad + head_h
     for i, line in enumerate(lines):
-        d.text((x0 + pad, ty + i * line_h), line, font=f_title, fill=(10, 10, 10))
+        d.text((x0 + pad, ty + i * line_h), line, font=f_title, fill=style["card_text"])
 
     # footer: heart, comment, share (no counts: they would be invented)
     grey, lw = (110, 114, 125), max(2, int(3 * u))
@@ -803,7 +829,8 @@ def plan_segments(files, durs, total, rng, mode="smart", clip_min=18.0, clip_max
 
 
 def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, workdir, music_volume, music_start=0.0,
-           card=None, card_end=0.0):
+           card=None, card_end=0.0, appearance=None):
+    style = APPEARANCE if appearance is None else appearance
     n = len(segs)
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-stats"]
     for f, s, l in segs:
@@ -823,7 +850,7 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
         ci = n + (2 if music else 1)
         fc.append(f"[{ci}:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1,"
                   f"fade=t=out:st={max(0.0, card_end - 0.25):.2f}:d=0.25:alpha=1[card]")
-        fc.append("[vc][card]overlay=(W-w)/2:(H-h)/2:eof_action=pass[vc2]")
+        fc.append(f"[vc][card]overlay=(W-w)/2:(H-h)*{style['card_y']}:eof_action=pass[vc2]")
         fc.append(f"[vc2]ass={ass_name}[vout]")
     else:
         fc.append(f"[vc]ass={ass_name}[vout]")
@@ -851,6 +878,175 @@ def open_video_db():
     return con
 
 
+def teaser_timing(words, callout_seconds):
+    """Leave room for the CTA under the Shorts limit, cutting at a spoken word boundary."""
+    budget = 179.0 - max(5.0, callout_seconds + 0.5)
+    if budget < 120:
+        raise ValueError("The teaser callout is too long.")
+    ends = [end for _, _, end in words if end <= budget]
+    if not ends:
+        raise ValueError("No timed story words fit in the teaser.")
+    return max(ends), 179.0
+
+
+def teaser_ass(words, font, cutoff, total):
+    text = make_ass([(w, a, min(b, cutoff)) for w, a, b in words if a < cutoff],
+                    1080, 1920, True, font, end_limit=cutoff)
+    start, end = ass_time(cutoff), ass_time(total)
+    text += (f"Dialogue: 3,{start},{end},Title,,0,0,0,,"
+             r"{\an5\pos(540,1180)\fs64}Full story linked below" + "\n")
+    # Vector arrow: works without a font containing an arrow glyph.
+    text += (f"Dialogue: 3,{start},{end},Default,,0,0,0,,"
+             r"{\an7\pos(480,1310)\p1\bord3\shad0}"
+             "m 42 0 l 78 0 78 110 120 110 60 180 0 110 42 110 42 0" + "\n")
+    return text
+
+
+def make_teaser(sid, genre, title, args, audio, words, segs, enc_args, work, speed, pitch):
+    callout, _ = voiced("Full story linked below.", work / "callout", args.tts, args.voice,
+                        args.rate, speed, pitch)
+    cutoff, total = teaser_timing(words, duration(callout))
+    mixed = work / "teaser.wav"
+    sh(["ffmpeg", "-y", "-loglevel", "error", "-i", str(audio), "-i", str(callout),
+        "-filter_complex", f"[0:a]atrim=0:{cutoff},asetpts=PTS-STARTPTS[a];"
+        f"[1:a]aresample=48000,apad,atrim=0:{total-cutoff},asetpts=PTS-STARTPTS[b];"
+        "[a][b]concat=n=2:v=0:a=1[out]", "-map", "[out]", str(mixed)])
+    (work / "teaser.ass").write_text(teaser_ass(words, args.font, cutoff, total), encoding="utf-8")
+    clips, remaining = [], total
+    for path, start, length in segs:
+        if remaining <= 0:
+            break
+        clips.append((path, start, min(length, remaining)))
+        remaining -= clips[-1][2]
+    folder = Path(getattr(args, "output_dir", VIDEO_DIR)) / "shorts"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / (naming.stem(sid, genre, title) + ".mp4")
+    part = out.with_suffix(".part.mp4")
+    try:
+        render(clips, mixed, None, "teaser.ass", 1080, 1920, args.crop_x, enc_args,
+               part.resolve(), total, work, 0)
+        os.replace(part, out)
+    finally:
+        part.unlink(missing_ok=True)
+    naming.remove_others(folder, sid, out)
+    return out, cutoff, total
+
+
+def split_ranges(words, start, end, part_seconds, title_seconds, overlap=10.0):
+    """Word-aligned source ranges, including title and end-caption time in the limit."""
+    capacity = part_seconds - title_seconds - 3.0
+    if capacity <= overlap + 5:
+        raise ValueError("Part length must leave room for the title, ten-second overlap and ending.")
+    ranges = []
+    while start < end:
+        budget = min(end, start + capacity)
+        candidates = [b for _, a, b in words if a >= start and b <= budget]
+        stop = end if end <= budget else max(candidates, default=start)
+        if stop <= start or (stop < end and stop <= start + overlap):
+            raise ValueError("Word timings do not allow the story to be split at this part length.")
+        ranges.append((start, stop))
+        if stop >= end:
+            break
+        # Repeat approximately ten seconds, aligned to the start of a spoken word.
+        starts = [a for _, a, _ in words if start < a < stop]
+        start = min(starts, key=lambda a: abs(a - (stop - overlap))) if starts else stop - overlap
+    return ranges
+
+
+def series_ass(words, W, H, args, title, title_seconds, total, next_part, speed, appearance=None):
+    caption_end = total - 3.0 if next_part else total
+    clipped = [(w, a, min(b, caption_end)) for w, a, b in words if a < caption_end]
+    text = make_ass(clipped, W, H, args.format == "vertical", args.font, title, title_seconds, speed, appearance=appearance, end_limit=caption_end)
+    if next_part:
+        style = APPEARANCE if appearance is None else appearance
+        y = round(H * style["caption_y" if args.format == "vertical" else "caption_y_horizontal"])
+        text += (f"Dialogue: 3,{ass_time(total - 3)},{ass_time(total)},Default,,0,0,0,,"
+                 + f"{{\\an5\\pos({W // 2},{y})}}part {next_part} on profile\n")
+    return text
+
+
+def write_video_meta(path, meta):
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def make_series(sid, genre, title, body, imported, args, audio, words, source_start, source_end,
+                speed, pitch, enc_args, footage, durs, music_files, rng, envs, work, con):
+    """Reuse a single narration, prepend the same spoken headline to every part."""
+    root = VIDEO_DIR / "series" / naming.stem(sid, genre, title)
+    folder = root
+    folder.mkdir(parents=True, exist_ok=True)
+    W, H = FORMATS[args.format]
+    headline, _ = voiced(spoken_title(title), work / "series-title", args.tts, args.voice,
+                         args.rate if speed <= 1 else "+0%", speed, pitch)
+    headline_seconds = duration(headline)
+    part_seconds = args.split_minutes * 60
+    if args.format == "vertical":
+        part_seconds = min(part_seconds, 179.0)
+    ranges = split_ranges(words, source_start, source_end, part_seconds, headline_seconds)
+    music = rng.choice(music_files) if music_files else None
+    card = make_card(title, W, args.card_name, work / "series-card.png") if args.card == "post" else None
+    outputs = []
+    for n, (start, stop) in enumerate(ranges, 1):
+        if se.STOP.is_set():
+            raise RuntimeError("Stopped before the remaining story parts.")
+        last = n == len(ranges)
+        # CTA is a subtitle over the last three seconds of this part's narration.
+        total = headline_seconds + stop - start
+        shifted = [(w, max(0, a - start) + headline_seconds, min(b, stop) - start + headline_seconds)
+                   for w, a, b in words if start <= a < stop]
+        ass = series_ass(shifted, W, H, args, title, headline_seconds if card is None else 0,
+                         total, None if last else n + 1, speed)
+        (work / "series.ass").write_text(ass, encoding="utf-8")
+        mixed = work / "series.wav"
+        sh(["ffmpeg", "-y", "-loglevel", "error", "-i", str(headline), "-i", str(audio),
+            "-filter_complex", f"[0:a]aresample=48000,asetpts=PTS-STARTPTS[h];"
+            f"[1:a]atrim=start={start}:end={stop},aresample=48000,asetpts=PTS-STARTPTS[b];"
+            "[h][b]concat=n=2:v=0:a=1[out]", "-map", "[out]", str(mixed)])
+        segs = plan_segments(footage, durs, total, rng, args.cuts, args.clip_min,
+                             args.clip_max, args.max_wait, envs)
+        out = folder / (naming.part_stem(sid, genre, title, n) + ".mp4")
+        temporary = out.with_suffix(".part.mp4")
+        try:
+            render(segs, mixed, music, "series.ass", W, H, args.crop_x, enc_args,
+                   temporary.resolve(), total, work, args.music_volume, 0, card, headline_seconds)
+            os.replace(temporary, out)
+        finally:
+            temporary.unlink(missing_ok=True)
+        outputs.append({"part": n, "file": str(out.relative_to(root)), "duration": round(total, 3),
+                        "source_start": start, "source_end": stop,
+                        "overlap_seconds": 0 if n == 1 else round(ranges[n - 2][1] - start, 3)})
+        print(f"  part {n}/{len(ranges)}: {total:.1f}s -> {out}")
+    base = {"story_id": sid, "title": title, "format": args.format, "voice_speed": speed,
+            "voice_pitch": pitch, "synthetic_media_disclosure": True, "split_minutes": args.split_minutes,
+            "description": title + "\n\nNarrated by a synthetic voice." +
+                ("" if imported else " This is AI-written fiction, not a true account."),
+            "tags": TAGS.get(genre, ["storytime"])}
+    try:
+        metadata.enrich(base, genre, body)
+    except Exception as exc:
+        print(f"  [warn] could not generate title and hashtags: {exc}")
+    for item in outputs:
+        out = root / item["file"]
+        meta = {**base, **item, "file": out.name, "series_parts": outputs,
+                "upload_title": short_title(f"{title} — Part {item['part']}"),
+                "shorts_eligible": args.format == "vertical" and item["duration"] <= SHORTS_MAX,
+                "tiktok_rewards_eligible": item["duration"] >= TIKTOK_REWARDS_MIN,
+                "output_folder": str(root.relative_to(VIDEO_DIR)), "appearance": dict(APPEARANCE)}
+        write_video_meta(out.with_suffix(".json"), meta)
+    primary = root / outputs[0]["file"]
+    # Remove obsolete part files from an earlier render of this series.
+    keep = {root / item["file"] for item in outputs}
+    for old in naming.files_for(folder, sid):
+        if old not in keep and old.with_suffix(".mp4") not in keep:
+            old.unlink(missing_ok=True)
+    con.execute("INSERT OR REPLACE INTO videos (story_id,path,fmt,created) VALUES (?,?,?,?)",
+                (sid, str(primary), args.format, time.time()))
+    con.commit()
+    return primary
+
+
 def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_files, rng, envs=None) -> Path:
     con = open_video_db()
     row = con.execute("SELECT id, genre, title, body, scores FROM stories WHERE id=? AND status='approved'", (sid,)).fetchone()
@@ -863,11 +1059,16 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
     except (TypeError, ValueError):
         meta_scores = None
     imported = isinstance(meta_scores, dict) and meta_scores.get("source") == "imported"
+    paired = getattr(args, "youtube_pair", False)
+    if paired:
+        args.format = "horizontal"
+    teaser = None
     W, H = FORMATS[args.format]
     name = naming.stem(sid, genre, title)
-    out = VIDEO_DIR / f"{name}.mp4"
-    part = VIDEO_DIR / f"{name}.part.mp4"  # render target; renamed onto `out` only after ffmpeg succeeds
-    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    output_dir = Path(getattr(args, "output_dir", VIDEO_DIR))
+    out = output_dir / f"{name}.mp4"
+    part = output_dir / f"{name}.part.mp4"  # render target; renamed onto `out` only after ffmpeg succeeds
+    output_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="vid_"))
     t0 = time.time()
     try:
@@ -879,7 +1080,9 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         raw, raw_words = synth(text, work / "narration", args.tts, args.voice, args.rate if speed <= 1.0 else "+0%")
         audio, words = style_voice(raw, raw_words, speed, pitch)
         dur = duration(audio)
-        limit = args.max_seconds if args.format == "vertical" else 0
+        if paired and dur < 180:
+            raise ValueError("Paired YouTube mode needs a full story longer than three minutes.")
+        limit = args.max_seconds if args.format == "vertical" and not getattr(args, "split_minutes", 0) else 0
         long_vertical = False
         if limit and dur + TAIL_SECONDS > limit * (1 + MAX_SPEEDUP_PCT / 100):
             print(f"  long-form ({dur / 60:.1f} min): posts as a regular video, not a Short/Reel. TikTok takes long "
@@ -920,6 +1123,16 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
                 print("  [warn] no word timings from the voice engine or Whisper: captions are timed by estimate and will drift behind the voice. Install faster-whisper and check for errors above.")
         if not words:
             words = estimate_words(text, dur)
+        if getattr(args, "split_minutes", 0):
+            head_count = len(re.findall(r"\S+", head))
+            body_words = words[head_count:] if head_count else words
+            if not body_words:
+                raise ValueError("No body word timings available for splitting.")
+            result = make_series(sid, genre, title, body, imported, args, audio, body_words,
+                                 body_words[0][1], dur, speed, pitch, enc_args, footage, durs,
+                                 music_files, rng, envs, work, con)
+            con.close()
+            return result
         # The headline is on screen while it is read, so captions start after it
         n_head = len(re.findall(r"\S+", head))
         if head and args.card != "off" and len(words) > n_head:
@@ -969,6 +1182,8 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
             render(segs, audio, music, "subs.ass", W, H, args.crop_x, enc_args, part.resolve(), total, work,
                    args.music_volume, music_start, card, card_end)
             os.replace(part, out)
+            if paired:
+                teaser = make_teaser(sid, genre, title, args, audio, words, segs, enc_args, work, speed, pitch)
         except BaseException:
             part.unlink(missing_ok=True)
             raise
@@ -998,17 +1213,41 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         print(f"  title: {meta['upload_title']}  {' '.join(meta['hashtags'])}")
     except Exception as e:
         print(f"  [warn] could not generate title and hashtags: {type(e).__name__}: {e}")
+    if teaser:
+        teaser_path, cutoff, teaser_total = teaser
+        meta["short_file"] = str(teaser_path.relative_to(VIDEO_DIR))
+        meta["pairing_instructions"] = "Upload the full video first, then the Short. In YouTube Studio, edit the Short and select this full video as its Related video (advanced features required)."
+        short_meta = {**meta, "file": teaser_path.name, "format": "vertical", "duration": teaser_total,
+                      "shorts_eligible": True, "excerpt_seconds": cutoff, "full_video_file": out.name,
+                      "upload_title": short_title(title + " — Full story linked below"),
+                      "description": meta["description"] + "\n\nFull story: select the matching Related video in YouTube Studio.",
+                      "hashtags": ["#shorts", "#storytime", "#fiction"]}
+        short_meta.pop("short_file", None)
+        short_meta_path = teaser_path.with_suffix(".json")
+        short_tmp = short_meta_path.with_suffix(".json.tmp")
+        short_tmp.write_text(json.dumps(short_meta, indent=2))
+        os.replace(short_tmp, short_meta_path)
     meta_path = out.with_suffix(".json")
-    meta_tmp = meta_path.with_name(meta_path.name + ".tmp")
-    meta_tmp.write_text(json.dumps(meta, indent=2))
-    os.replace(meta_tmp, meta_path)
-    naming.remove_others(VIDEO_DIR, sid, out)   # a re-render replaces files that used the old name
+    meta["appearance"] = dict(APPEARANCE)
+    meta["output_folder"] = str(output_dir.relative_to(VIDEO_DIR))
+    write_video_meta(meta_path, meta)
+    naming.remove_others(output_dir, sid, out)   # a re-render replaces files that used the old name
     con.execute("INSERT OR REPLACE INTO videos (story_id, path, fmt, created) VALUES (?,?,?,?)",
                 (sid, str(out), args.format, time.time()))
     con.commit()
     con.close()
     print(f"  done in {time.time() - t0:.0f}s -> {out}")
     return out
+
+
+def saved_import_args(args, options):
+    """Per-story options must not change the rest of a render batch."""
+    result = copy.copy(args)
+    result.youtube_pair = options["fmt"] == "youtube_pair"
+    result.format = "horizontal" if result.youtube_pair else options["fmt"]
+    result.split_minutes = options["split_minutes"]
+    result.max_seconds = 178.0 if options["fit_to_short"] else 0.0
+    return result
 
 
 def main(argv=None):
@@ -1018,6 +1257,8 @@ def main(argv=None):
     ap.add_argument("--force", action="store_true", help="re-render even if a video exists")
     ap.add_argument("--format", choices=sorted(FORMATS), default="vertical",
                     help="vertical = 9:16 for Shorts/Reels/TikTok (default); horizontal = 16:9")
+    ap.add_argument("--split-minutes", type=float, default=0, help="split narration into parts of this maximum length, repeating ten seconds between parts (0 = off)")
+    ap.add_argument("--youtube-pair", action="store_true", help="landscape full video plus a vertical opening excerpt with a spoken callout and arrow")
     ap.add_argument("--tts", choices=["edge", "kokoro", "piper", "silent"], default=NARRATION["backend"])
     ap.add_argument("--voice", default=None, help="voice name; defaults to the selected backend's configured voice")
     ap.add_argument("--rate", default=NARRATION["rate"], help="speaking rate, e.g. -5%% or +10%%")
@@ -1027,9 +1268,9 @@ def main(argv=None):
                     help="raise the pitch after synthesis, in semitones (+2 is slightly higher)")
     ap.add_argument("--no-read-title", dest="read_title", action="store_false",
                     help="do not read the headline aloud before the story")
-    ap.add_argument("--card", choices=["post", "text", "off"], default="post",
+    ap.add_argument("--card", choices=["post", "text", "off"], default=APPEARANCE["card"],
                     help="opening headline card: post (social-post style), text (box at the top), off")
-    ap.add_argument("--card-name", default=CARD_NAME, help="channel name shown on the post card")
+    ap.add_argument("--card-name", default=APPEARANCE["card_name"], help="channel name shown on the post card")
     ap.add_argument("--max-seconds", type=float, default=178.0,
                     help="vertical: speed the voice up to keep videos under this (0 = off)")
     ap.add_argument("--whisper-model", default="small.en")
@@ -1044,11 +1285,18 @@ def main(argv=None):
                     help="smart mode: longest a due cut waits for a good moment before cutting anyway (seconds)")
     ap.add_argument("--crop-x", type=float, default=0.5, help="0-1: which part of wide footage to keep when cropping")
     ap.add_argument("--music-volume", type=float, default=0.08)
-    ap.add_argument("--font", default="Noto Sans")
-    ap.add_argument("--title-secs", type=float, default=3.0,
+    ap.add_argument("--font", default=APPEARANCE["font"])
+    ap.add_argument("--title-secs", type=float, default=APPEARANCE["title_secs"],
                     help="how long the card shows when the headline is not read aloud")
     ap.add_argument("--seed", type=int, default=None)
+    ap.set_defaults(read_title=APPEARANCE["read_title"])
     args = ap.parse_args(argv)
+    if not math.isfinite(args.split_minutes) or args.split_minutes < 0 or args.split_minutes > 40 or 0 < args.split_minutes < 0.5:
+        raise SystemExit("--split-minutes must be 0 (off) or between 0.5 and 40")
+    if args.youtube_pair and args.split_minutes:
+        raise SystemExit("Choose either YouTube full video + Short or split story parts.")
+    if args.youtube_pair:
+        args.format = "horizontal"
     args.voice = args.voice or NARRATION["local_voice" if args.tts == "kokoro" else "edge_voice"]
     if not 1.0 <= args.speed <= 2.0 or not -4.0 <= args.pitch <= 6.0:
         raise SystemExit("--speed must be 1.0-2.0 and --pitch between -4 and +6 semitones")
@@ -1069,16 +1317,42 @@ def main(argv=None):
     con = open_video_db()
     if args.all:
         done = {r[0] for r in con.execute("SELECT story_id FROM videos")} if not args.force else set()
+        if args.split_minutes:
+            split_done = set()
+            for sid in done:
+                meta_path = naming.find(VIDEO_DIR, sid, ".json")
+                try:
+                    saved = json.loads(meta_path.read_text()) if meta_path else {}
+                    items = saved.get("series_parts", [])
+                    if (items and saved.get("split_minutes") == args.split_minutes
+                            and saved.get("format") == args.format
+                            and all((meta_path.parent / item["file"]).is_file() for item in items)):
+                        split_done.add(sid)
+                except (OSError, ValueError):
+                    pass
+            done = split_done
+        if args.youtube_pair:
+            done = {sid for sid in done if naming.find(VIDEO_DIR / "shorts", sid, ".mp4")}
         ids = [r[0] for r in con.execute("SELECT id FROM stories WHERE status='approved' ORDER BY id") if r[0] not in done]
     elif args.id:
         ids = args.id
     else:
         raise SystemExit("Give --id N [N ...] or --all")
+    import_options = {}
+    if args.all:
+        for sid, raw in con.execute("SELECT id,scores FROM stories WHERE status='approved'"):
+            try:
+                saved = json.loads(raw or "{}")
+                if isinstance(saved, dict) and saved.get("source") == "imported" and saved.get("render_options"):
+                    import_options[sid] = saved["render_options"]
+            except (TypeError, ValueError):
+                pass
     con.close()
     if not ids:
         print("Nothing to do: every approved story already has a video (use --force to redo).")
         return []
 
+    args.output_dir = VIDEO_DIR
     envs = {}
     if args.cuts == "smart":
         print("Analysing footage audio to find good cut points (cached after the first time)...")
@@ -1092,7 +1366,8 @@ def main(argv=None):
             print("Stopped before the remaining videos.")
             break
         try:
-            made.append(make_video(sid, args, enc_name, enc_args, footage, durs, music_files, rng, envs))
+            story_args = saved_import_args(args, import_options[sid]) if sid in import_options else args
+            made.append(make_video(sid, story_args, enc_name, enc_args, footage, durs, music_files, rng, envs))
         except Exception as e:  # network error in edge-tts, ffmpeg failure, corrupt footage...: skip this story, keep going
             print(f"[{sid:05d}] FAILED: {type(e).__name__}: {str(e)[:500]}", file=sys.stderr)
             failed.append(sid)
