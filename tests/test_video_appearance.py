@@ -107,3 +107,31 @@ class ExtendedDesignTests(unittest.TestCase):
                                 appearance=va.validate({}))
             from PIL import Image
             self.assertLess(Image.open(plain).height, Image.open(full).height)   # no footer or avatar row
+
+
+class FullControlTests(unittest.TestCase):
+    def test_footage_look_and_fit(self):
+        self.assertEqual(va.footage_look(va.validate({})), '')        # defaults change nothing
+        look = va.footage_look(va.validate({'footage_dim': .3, 'footage_blur': 4, 'footage_saturation': .5,
+                                            'footage_vignette': True}))
+        for part in ('eq=saturation=0.50', 'gblur=sigma=4', 'vignette', 'drawbox=c=black@0.30:t=fill'):
+            self.assertIn(part, look)
+        self.assertTrue(va.footage_fit(1080, 1920, .3, va.validate({'footage_zoom': 1.2})).startswith('scale=1296:2304'))
+
+    def test_caption_pop_position_italic_and_next_part_text(self):
+        style = va.validate({'caption_pop': 5, 'caption_x': .25, 'caption_italic': True,
+                             'next_part_text': 'Part {n} is on my page {now}'})
+        text = vs.make_ass([('hi', 0, 1)], 1080, 1920, True, 'Sans', appearance=style)
+        self.assertIn(r'\fscx90', text)
+        self.assertIn(r'\fscx105', text)
+        self.assertIn(r'\pos(270,', text)
+        self.assertEqual(next(l for l in text.splitlines() if l.startswith('Style: Default')).split(',')[8], '-1')
+        args = type('A', (), {'format': 'vertical', 'font': 'Sans'})()
+        series = vs.series_ass([('hi', 0, 1)], 1080, 1920, args, '', 0, 10, 2, 1, appearance=style)
+        self.assertIn('Part 2 is on my page now', series)
+
+    def test_progress_track_sits_under_the_bar(self):
+        style = va.validate({'progress_bar': True, 'progress_track_opacity': .5})
+        lines = vs.make_ass([], 1080, 1920, True, 'Sans', appearance=style, total=10).splitlines()
+        track = next(l for l in lines if l.startswith('Dialogue: 3') and r'\p1' in l)
+        self.assertIn(r'\1a&H80&', track)

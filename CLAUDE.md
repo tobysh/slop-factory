@@ -84,6 +84,10 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   raises the speed (re-styling the raw audio) instead of the rate. Footage is never time-scaled (a test guards it).
 - Check the rejection counts in `stories.db` before tuning thresholds. Wrong length
   has historically been the most common reason.
+- Every on-screen graphic setting (footage look, title card, captions, watermark, progress bar, next-part
+  text) is a key in `video_appearance.DEFAULTS`, validated there and edited on the web UI's Video design
+  page (`DESIGN` schema in `ui/app.js`). A new key must default to the current look so saved designs render
+  unchanged, and the preview (`video_preview.py`) must use the same builders as the render.
 - File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like
   `f"{sid:05d}.mp4"`: use `naming.stem()`, `find()` and `files_for()`, which also accept legacy bare-id names.
 - Videos render to `<stem>.part.mp4` and are renamed when finished. Never write

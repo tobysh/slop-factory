@@ -26,7 +26,7 @@ def render_preview(data):
     if footage_name and footage is None:
         raise ValueError('Choose a footage file from the list.')
     try:
-        crop_x = float(data.get('crop_x', .5))
+        crop_x = float(data.get('crop_x', style['footage_crop_x']))
         frame_at = float(data.get('frame_at', 1))
         if not math.isfinite(crop_x) or not 0 <= crop_x <= 1 or not math.isfinite(frame_at) or not 0 <= frame_at <= 3600:
             raise ValueError()
@@ -63,7 +63,8 @@ def render_preview(data):
             cmd += ['-f', 'lavfi', '-i', f'color=c=0x202a34:s={W}x{H}:r=1']
         if card:
             cmd += ['-i', str(card)]
-        fc = f'[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(in_w-{W})*{crop_x}:(in_h-{H})/2,setsar=1[bg];'
+        look = video_appearance.footage_look(style) if footage else ''
+        fc = f'[0:v]{video_appearance.footage_fit(W, H, crop_x, style)}' + (f',{look}' if look else '') + '[bg];'
         if card:
             fc += f'[bg][1:v]overlay=(W-w)/2:(H-h)*{style["card_y"]}[card];[card]'
         else:

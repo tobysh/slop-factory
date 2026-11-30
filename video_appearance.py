@@ -8,6 +8,9 @@ import re
 DEFAULTS = {
     # shared
     'font': 'Noto Sans',
+    # background footage
+    'footage_crop_x': 0.5, 'footage_zoom': 1.0, 'footage_dim': 0.0, 'footage_blur': 0,
+    'footage_saturation': 1.0, 'footage_vignette': False,
     # title card
     'card': 'post', 'card_name': 'Story Time', 'card_handle': '',
     'read_title': True, 'title_secs': 3.0, 'card_width': 0.86,
@@ -16,6 +19,10 @@ DEFAULTS = {
     'card_muted': '#6E727D', 'card_accent': '#2563EB',
     'card_radius': 28, 'card_shadow': 1.0, 'card_padding': 1.0, 'card_opacity': 1.0,
     'card_avatar': True, 'card_awards': True, 'card_footer': True, 'card_align': 'left',
+    'card_name_scale': 1.0, 'card_avatar_scale': 1.0, 'card_line_height': 1.2,
+    'card_border_width': 0, 'card_border_color': '#E5E7EB',
+    'card_award_emoji': '\U0001F3C6 \U0001F947 \U0001F48E \u2764\uFE0F \U0001F602 \U0001F631 \U0001F525 \U0001F44F \U0001F381',
+    'card_share_label': 'Share', 'card_fade_in': 0.2, 'card_fade_out': 0.25, 'title_wrap_chars': 22,
     # captions
     'captions': True, 'caption_font': '', 'caption_scale': 1.0, 'caption_words': 3,
     'caption_y': 0.5, 'caption_y_horizontal': 0.9,
@@ -25,9 +32,13 @@ DEFAULTS = {
     'caption_bold': True, 'caption_uppercase': False,
     'caption_shadow': 1.0, 'caption_spacing': 0,
     'caption_box': False, 'caption_box_color': '#000000', 'caption_box_opacity': 0.6,
+    'caption_italic': False, 'caption_pop': 2, 'caption_x': 0.5,
     # overlays
     'watermark': '', 'watermark_y': 0.75, 'watermark_opacity': 0.55, 'watermark_scale': 1.0,
+    'watermark_color': '#FFFFFF',
     'progress_bar': False, 'progress_color': '#FFE500', 'progress_height': 8, 'progress_position': 'top',
+    'progress_track_color': '#000000', 'progress_track_opacity': 0.0,
+    'next_part_text': 'part {n} on profile',
 }
 RANGES = {'title_secs': (0, 15), 'card_width': (0.5, .95), 'card_y': (.15, .85),
           'card_font_scale': (.6, 1.5), 'card_radius': (0, 60), 'card_shadow': (0, 2),
@@ -36,12 +47,19 @@ RANGES = {'title_secs': (0, 15), 'card_width': (0.5, .95), 'card_y': (.15, .85),
           'caption_y_horizontal': (.1, .9), 'caption_outline': (0, 3), 'caption_shadow': (0, 3),
           'caption_spacing': (0, 10), 'caption_box_opacity': (0, 1),
           'watermark_y': (.03, .97), 'watermark_opacity': (.1, 1), 'watermark_scale': (.5, 2),
-          'progress_height': (2, 24)}
-INTEGERS = ('caption_words', 'card_radius', 'progress_height')
+          'progress_height': (2, 24),
+          'footage_crop_x': (0, 1), 'footage_zoom': (1, 1.6), 'footage_dim': (0, .8), 'footage_blur': (0, 20),
+          'footage_saturation': (0, 2), 'card_name_scale': (.6, 1.6), 'card_avatar_scale': (.6, 1.6),
+          'card_line_height': (1, 1.6), 'card_border_width': (0, 8), 'card_fade_in': (0, 1), 'card_fade_out': (0, 1),
+          'title_wrap_chars': (12, 40), 'caption_pop': (0, 10), 'caption_x': (.1, .9),
+          'progress_track_opacity': (0, 1)}
+INTEGERS = ('caption_words', 'card_radius', 'progress_height', 'footage_blur', 'card_border_width',
+            'title_wrap_chars', 'caption_pop')
 COLORS = ('card_background', 'card_text', 'card_muted', 'card_accent', 'caption_color', 'caption_base_color',
-          'caption_outline_color', 'caption_box_color', 'progress_color')
+          'caption_outline_color', 'caption_box_color', 'progress_color', 'card_border_color', 'watermark_color',
+          'progress_track_color')
 BOOLS = ('captions', 'caption_animation', 'read_title', 'card_avatar', 'card_awards', 'card_footer',
-         'caption_bold', 'caption_uppercase', 'caption_box', 'progress_bar')
+         'caption_bold', 'caption_uppercase', 'caption_box', 'progress_bar', 'footage_vignette', 'caption_italic')
 CHOICES = {'card': ('post', 'text', 'off'), 'card_align': ('left', 'center'),
            'caption_highlight': ('karaoke', 'off'), 'progress_position': ('top', 'bottom')}
 CHOICE_ERRORS = {'card': 'Choose a post card, text title or no card.'}
@@ -96,7 +114,31 @@ def validate(data, base=None):
     result['card_name'] = _line(result['card_name'], 'card_name', 1, 40, 'Channel name')
     result['card_handle'] = _line(result['card_handle'], 'card_handle', 0, 30, 'Handle')
     result['watermark'] = _line(result['watermark'], 'watermark', 0, 40, 'Watermark')
+    result['card_award_emoji'] = _line(result['card_award_emoji'], 'card_award_emoji', 0, 60, 'Award emoji')
+    result['card_share_label'] = _line(result['card_share_label'], 'card_share_label', 0, 12, 'Share label')
+    result['next_part_text'] = _line(result['next_part_text'], 'next_part_text', 1, 40, 'Next-part text')
     return result
+
+
+def footage_look(style):
+    """ffmpeg filters for the background footage's look (empty when nothing is changed)."""
+    parts = []
+    if style['footage_saturation'] != 1:
+        parts.append(f"eq=saturation={style['footage_saturation']:.2f}")
+    if style['footage_blur'] > 0:
+        parts.append(f"gblur=sigma={style['footage_blur']}")
+    if style['footage_vignette']:
+        parts.append('vignette=PI/5')
+    if style['footage_dim'] > 0:
+        parts.append(f"drawbox=c=black@{style['footage_dim']:.2f}:t=fill")
+    return ','.join(parts)
+
+
+def footage_fit(W, H, crop_x, style):
+    """Scale footage to cover the frame (zoomed in if asked) and crop it, keeping `crop_x` of the width."""
+    zw, zh = (round(W * style['footage_zoom'] / 2) * 2, round(H * style['footage_zoom'] / 2) * 2)
+    return (f"scale={zw}:{zh}:force_original_aspect_ratio=increase,"
+            f"crop={W}:{H}:(in_w-{W})*{crop_x}:(in_h-{H})/2,setsar=1")
 
 
 def ass_color(hex_color, opacity=1.0):

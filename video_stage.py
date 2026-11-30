@@ -515,7 +515,7 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
     color = video_appearance.ass_color(style["caption_color"]) if karaoke else base_color
     outline_color = video_appearance.ass_color(style["caption_outline_color"])
     title_color = video_appearance.ass_color(style["card_text"])
-    title_bg = video_appearance.ass_color(style["card_background"])
+    title_bg = video_appearance.ass_color(style["card_background"], style["card_opacity"])
     stroke = round(max(3, size // 14) * style["caption_outline"], 1)
     shadow = round(2 * style["caption_shadow"], 1)
     border_style = 1
@@ -523,8 +523,9 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         border_style, stroke, shadow = 3, max(6, size // 6), 0
         outline_color = video_appearance.ass_color(style["caption_box_color"], style["caption_box_opacity"])
     bold = -1 if style["caption_bold"] else 0
+    italic = -1 if style["caption_italic"] else 0
     mark_size = max(12, round((W * 0.034 if vertical else H * 0.032) * style["watermark_scale"]))
-    mark_color = video_appearance.ass_color("#FFFFFF", style["watermark_opacity"])
+    mark_color = video_appearance.ass_color(style["watermark_color"], style["watermark_opacity"])
     mark_outline = video_appearance.ass_color("#000000", style["watermark_opacity"] * 0.8)
     align, margin_v = (5, 0) if vertical else (2, int(H * 0.08))
     max_words, max_chars = (3, 18) if vertical else (6, 36)
@@ -538,7 +539,7 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{caption_font},{size},{color},{base_color},{outline_color},&H64000000,{bold},0,0,0,100,100,"
+        f"Style: Default,{caption_font},{size},{color},{base_color},{outline_color},&H64000000,{bold},{italic},0,0,100,100,"
         f"{style['caption_spacing']},0,{border_style},{stroke},{shadow},{align},60,60,{margin_v},1\n"
         f"Style: Mark,{font},{mark_size},{mark_color},{mark_color},{mark_outline},&H00000000,-1,0,0,0,100,100,0,0,1,"
         f"{max(1, mark_size // 16)},0,5,20,20,0,1\n"
@@ -571,17 +572,18 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         duration_ms = max(1, int((end - start) * 1000))
         peak_ms = min(80, max(1, duration_ms // 3))
         settle_ms = min(160, max(peak_ms + 1, duration_ms * 2 // 3))
-        pop = (f"{{\\fscx96\\fscy96\\fad({min(45, peak_ms)},0)"
-               f"\\t(0,{peak_ms},\\fscx102\\fscy102)"
+        grow = style["caption_pop"]   # percent overshoot: 2 starts at 96% and peaks at 102%
+        pop = (f"{{\\fscx{100 - 2 * grow}\\fscy{100 - 2 * grow}\\fad({min(45, peak_ms)},0)"
+               f"\\t(0,{peak_ms},\\fscx{100 + grow}\\fscy{100 + grow})"
                f"\\t({peak_ms},{settle_ms},\\fscx100\\fscy100)}}")
         if not style["caption_animation"]:
             pop = ""
         y = round(H * style["caption_y" if vertical else "caption_y_horizontal"])
-        position = f"{{\\an5\\pos({W // 2},{y})}}"
+        position = f"{{\\an5\\pos({round(W * style['caption_x'])},{y})}}"
         lines.append(f"Dialogue: 0,{ass_time(start)},{ass_time(end)},Default,,0,0,0,,{position}{pop}{' '.join(parts)}")
     if title and title_secs > 0:
         # WrapStyle 2 disables automatic wrapping, so break the title by hand
-        tl = textwrap.wrap(clean(title), 22 if vertical else 40)
+        tl = textwrap.wrap(clean(title), style["title_wrap_chars"] if vertical else min(60, style["title_wrap_chars"] * 2))
         if len(tl) > 4:
             tl = tl[:4]
             tl[-1] += "..."
@@ -595,6 +597,11 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         bar_h = max(2, round(style["progress_height"] * W / 1080))
         y = 0 if style["progress_position"] == "top" else H - bar_h
         fill = "&H" + video_appearance.ass_color(style["progress_color"])[4:]   # \1c takes BBGGRR; alpha is set by \1a
+        if style["progress_track_opacity"] > 0:
+            track = "&H" + video_appearance.ass_color(style["progress_track_color"])[4:]
+            alpha = video_appearance.ass_color("#000000", style["progress_track_opacity"])[2:4]
+            lines.append(f"Dialogue: 3,{ass_time(0)},{ass_time(total)},Default,,0,0,0,,"
+                         f"{{\\an7\\pos(0,{y})\\bord0\\shad0\\1c{track}&\\1a&H{alpha}&\\p1}}m 0 0 l {W} 0 {W} {bar_h} 0 {bar_h}{{\\p0}}")
         lines.append(f"Dialogue: 4,{ass_time(0)},{ass_time(total)},Default,,0,0,0,,"
                      f"{{\\an7\\pos(0,{y})\\bord0\\shad0\\1c{fill}&\\1a&H00&\\clip(0,{y},0,{y + bar_h})"
                      f"\\t(0,{int(total * 1000)},\\clip(0,{y},{W},{y + bar_h}))\\p1}}m 0 0 l {W} 0 {W} {bar_h} 0 {bar_h}{{\\p0}}")
@@ -650,8 +657,8 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
         lines.append(cur)
         if len(lines) <= 7:
             break
-    line_h = int(size * 1.2)
-    av = int(104 * u) if style["card_avatar"] else 0
+    line_h = int(size * style["card_line_height"])
+    av = int(104 * u * style["card_avatar_scale"]) if style["card_avatar"] else 0
     awards = style["card_awards"]
     # the header holds the avatar, or the name (and award row) when the avatar is hidden
     head_h = max(av, int((104 if awards else 50) * u)) + int(22 * u)
@@ -672,6 +679,9 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
                                             fill=video_appearance.rgba(style["card_background"], style["card_opacity"]))
     img = Image.alpha_composite(img, panel)
     d = ImageDraw.Draw(img)
+    if style["card_border_width"]:
+        d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius, outline=style["card_border_color"],
+                            width=max(1, int(style["card_border_width"] * u)))
 
     # avatar: assets/avatar.png, or a coloured circle with the first letter of the name
     ax, ay = x0 + pad, y0 + pad
@@ -695,7 +705,7 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
 
     # name
     nx = ax + av + int(22 * u) if av else ax
-    f_name = font(bold, int(38 * u))
+    f_name = font(bold, int(38 * u * style["card_name_scale"]))
     d.text((nx, ay + int(6 * u)), name, font=f_name, fill=style["card_text"], anchor="lt")
     if style["card_handle"]:
         f_handle = font(find_font(style["font"]), int(30 * u))
@@ -708,7 +718,7 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
         try:
             ef = ImageFont.truetype(emoji_font, 109)
             es, ex = int(40 * u), nx
-            for e in AWARD_EMOJI:
+            for e in style["card_award_emoji"].split()[:12]:
                 tile = Image.new("RGBA", (136, 128), (0, 0, 0, 0))
                 ImageDraw.Draw(tile).text((0, 0), e, font=ef, embedded_color=True)
                 tile = tile.crop(tile.getbbox() or (0, 0, 136, 128)).resize((es, es), Image.LANCZOS)
@@ -738,8 +748,10 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     cx = hx + int(90 * u)
     d.ellipse((cx - r, fy - r, cx + r, fy + r), outline=grey, width=lw)
     d.line([(cx - r * 0.6, fy + r * 0.75), (cx - r * 1.05, fy + r * 1.15), (cx - r * 0.95, fy + r * 0.45)], fill=grey, width=lw)
-    sx = x0 + cw - pad - d.textlength("Share", font=f_foot)
-    d.text((sx, fy), "Share", font=f_foot, fill=grey, anchor="lm")
+    label = style["card_share_label"]
+    sx = x0 + cw - pad - (d.textlength(label, font=f_foot) if label else 0)
+    if label:
+        d.text((sx, fy), label, font=f_foot, fill=grey, anchor="lm")
     ix = sx - int(26 * u)
     d.line([(ix, fy - r), (ix, fy + r * 0.3)], fill=grey, width=lw)
     d.line([(ix - r * 0.5, fy - r * 0.5), (ix, fy - r), (ix + r * 0.5, fy - r * 0.5)], fill=grey, width=lw)
@@ -893,16 +905,18 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
         cmd += ["-stream_loop", "-1", "-ss", f"{music_start:.2f}", "-i", str(music)]
     if card:
         cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{card_end:.2f}", "-i", str(card)]
-    fc = [
-        f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=increase,"
-        f"crop={W}:{H}:(in_w-{W})*{crop_x}:(in_h-{H})/2,setsar=1,fps={FPS},format=yuv420p[v{i}]"
-        for i in range(n)
-    ]
-    fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[vc]")
+    fit = video_appearance.footage_fit(W, H, crop_x, style)
+    fc = [f"[{i}:v]{fit},fps={FPS},format=yuv420p[v{i}]" for i in range(n)]
+    look = video_appearance.footage_look(style)   # applied once after the cuts are joined
+    fc.append("".join(f"[v{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0" + (f",{look}" if look else "") + "[vc]")
     if card:
         ci = n + (2 if music else 1)
-        fc.append(f"[{ci}:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1,"
-                  f"fade=t=out:st={max(0.0, card_end - 0.25):.2f}:d=0.25:alpha=1[card]")
+        fades = []
+        if style["card_fade_in"] > 0:
+            fades.append(f"fade=t=in:st=0:d={style['card_fade_in']:.2f}:alpha=1")
+        if style["card_fade_out"] > 0:
+            fades.append(f"fade=t=out:st={max(0.0, card_end - style['card_fade_out']):.2f}:d={style['card_fade_out']:.2f}:alpha=1")
+        fc.append(f"[{ci}:v]" + ",".join(["format=rgba", *fades]) + "[card]")
         fc.append(f"[vc][card]overlay=(W-w)/2:(H-h)*{style['card_y']}:eof_action=pass[vc2]")
         fc.append(f"[vc2]ass={ass_name}[vout]")
     else:
@@ -1015,7 +1029,8 @@ def series_ass(words, W, H, args, title, title_seconds, total, next_part, speed,
         style = APPEARANCE if appearance is None else appearance
         y = round(H * style["caption_y" if args.format == "vertical" else "caption_y_horizontal"])
         text += (f"Dialogue: 3,{ass_time(total - 3)},{ass_time(total)},Default,,0,0,0,,"
-                 + f"{{\\an5\\pos({W // 2},{y})}}part {next_part} on profile\n")
+                 + f"{{\\an5\\pos({W // 2},{y})}}"
+                 + re.sub(r"[{}\\\\]", "", style["next_part_text"].replace("{n}", str(next_part))) + "\n")
     return text
 
 
@@ -1337,7 +1352,8 @@ def main(argv=None):
     ap.add_argument("--clip-max", type=float, default=40.0, help="longest time before a cut falls due (seconds)")
     ap.add_argument("--max-wait", type=float, default=15.0,
                     help="smart mode: longest a due cut waits for a good moment before cutting anyway (seconds)")
-    ap.add_argument("--crop-x", type=float, default=0.5, help="0-1: which part of wide footage to keep when cropping")
+    ap.add_argument("--crop-x", type=float, default=APPEARANCE["footage_crop_x"],
+                    help="0-1: which part of wide footage to keep when cropping (default: the saved video design)")
     ap.add_argument("--music-volume", type=float, default=0.08)
     ap.add_argument("--font", default=APPEARANCE["font"])
     ap.add_argument("--title-secs", type=float, default=APPEARANCE["title_secs"],
