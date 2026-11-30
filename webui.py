@@ -36,6 +36,7 @@ import admin
 import app_config
 import naming
 import publisher
+from analytics import pearson
 import readiness
 import story_engine as se
 import video_stage as vs
@@ -200,18 +201,6 @@ def db():
 def model_mean(scores):
     v = [x for x in (scores or {}).values() if isinstance(x, (int, float)) and not isinstance(x, bool)]
     return round(sum(v) / len(v), 2) if v else None
-
-
-def pearson(xs, ys):
-    n = len(xs)
-    if n < 3:
-        return None
-    mx, my = sum(xs) / n, sum(ys) / n
-    sx = sum((x - mx) ** 2 for x in xs) ** 0.5
-    sy = sum((y - my) ** 2 for y in ys) ** 0.5
-    if sx == 0 or sy == 0:
-        return None
-    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy), 2)
 
 
 def set_rating(sid, rating):

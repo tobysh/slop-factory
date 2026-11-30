@@ -182,12 +182,18 @@ for those use the finished `videos/NNNNN.mp4` and its `.json` (title, descriptio
 
 **One-time setup (about ten minutes)**
 
-1. In the Google Cloud console create a project, enable **YouTube Data API v3**, and create an
+1. In the Google Cloud console create a project, enable **YouTube Data API v3** and **YouTube Analytics API**, and create an
    **OAuth client ID** of type *Desktop app*. On the consent screen add your own Google account
    as a test user.
 2. Download the client JSON and save it as `secrets/youtube_client.json`.
 3. Run `.venv/bin/python publisher.py auth youtube` and sign in with the account that owns the
    channel. A refresh token is saved to `secrets/youtube_token.json` (both files are gitignored).
+
+**Learning from viewers.** Two days after upload, `analytics.py sync` fetches views, average
+watch time and % watched into the `video_stats` table. `analytics.py report` shows which genres and
+scores actually hold viewers, so you can tune `pass_mean` and the hook rules against real results
+(it never changes your own ratings). If you signed in before analytics existed, run
+`publisher.py auth youtube` again to grant the extra read-only permission.
 
 **Everyday use**
 

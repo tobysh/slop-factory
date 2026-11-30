@@ -17,6 +17,7 @@ Settings live under "publish" in config.json:
     youtube.privacy  private (default), unlisted or public. New Google API projects are forced to private
                      until Google audits them, whatever is requested here.
     youtube.category YouTube category id, default "24" (Entertainment).
+Sign-in also asks for read-only analytics, which analytics.py uses to learn what viewers watch.
 Secrets stay in secrets/ (gitignored): youtube_client.json (you download it) and youtube_token.json.
 Only the standard library is used.
 """
@@ -48,7 +49,7 @@ TOKEN_FILE = SECRETS_DIR / "youtube_token.json"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
-SCOPE = "https://www.googleapis.com/auth/youtube.upload"
+SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly"
 PLATFORM = "youtube"
 MAX_ATTEMPTS = 3
 DAY = 24 * 3600
