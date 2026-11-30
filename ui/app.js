@@ -304,7 +304,7 @@ let libFilter=localStorage.getItem('libFilter')||'approved',selectedId=null,last
 if(!FILTERS.some(f=>f[0]===libFilter))libFilter='approved';
 function setLibFilter(f){if(FILTERS.some(x=>x[0]===f)){libFilter=f;localStorage.setItem('libFilter',f);renderStories()}}
 async function loadStories(){
- try{const [rows,cal]=await Promise.all([api('/api/stories'),api('/api/calibration')]);state.rows=rows;state.cal=cal;renderStories();renderGlance()}
+ try{const [rows,cal]=await Promise.all([api('/api/stories'),api('/api/calibration')]);state.rows=rows;state.cal=cal;renderStories();renderGlance();api('/api/analytics').then(showPerf).catch(e=>{$('perfsum').textContent=e.message})}
  catch(e){$('library-count').textContent='Could not load the library: '+e.message}
 }
 function scoreClass(v){const pass=state.settings?state.settings.pass_mean:7;return v==null?'':v>=pass?'hi':v<pass-1.5?'lo':'mid'}
@@ -330,7 +330,7 @@ function renderStories(){
    h('div',{class:'item-title',text:r.title}),
    h('div',{class:'item-meta'},h('span',{text:'#'+r.id}),h('span',{text:r.genre}),h('span',{text:`${mins} min`}),
     r.model_mean!=null?h('span',{class:'score '+scoreClass(r.model_mean),title:'Model score',text:r.model_mean.toFixed(1)}):null,
-    r.human_rating!=null?h('span',{title:'Your rating',text:'★ '+r.human_rating}):null,statusChip(r)));
+    r.human_rating!=null?h('span',{title:'Your rating',text:'★ '+r.human_rating}):null,r.views!=null?h('span',{title:'YouTube views',text:fmtN(r.views)+' views'}):null,statusChip(r)));
  }));
 }
 $('library-filters').onclick=e=>{const b=e.target.closest('[data-f]');if(b)setLibFilter(b.dataset.f)};
@@ -432,6 +432,7 @@ async function view(id){
    h('button',{class:'btn ghost sm',text:'✕',title:'Close (Esc)','aria-label':'Close story',onclick:closeStory})),
   h('div',{class:'toolbar'},tools),
   h('div',{class:'v-grid'+(videoCol?'':' novideo')},videoCol,h('div',{class:'v-side'},side)),
+  s.stats?h('p',{class:'sub',style:'margin-bottom:14px',text:`On YouTube: ${fmtN(s.stats.views)} views · ${fmtPct(s.stats.avg_view_pct)} watched on average · ${fmtS(s.stats.avg_view_duration)} average watch · ${fmtN(s.stats.likes)} likes`}):null,
   s.premise?h('div',{style:'margin-bottom:14px'},h('p',{class:'section-label',text:'Premise'}),h('p',{class:'premise',text:s.premise})):null,
   bait.length?h('div',{style:'margin-bottom:14px'},h('p',{class:'section-label',text:'Planted for comments'}),h('p',{class:'premise',text:bait.join(' · ')})):null,
   h('p',{class:'section-label',text:'Story'}),h('p',{class:'story-body',text:s.body}));
@@ -1006,3 +1007,21 @@ async function boot(){
  onRoute();pollJob();loadStories();loadUploads();checkReadiness();
 }
 boot();
+
+/* ---- YouTube performance panel (data from analytics.py) */
+let perf=null;
+const fmtPct=v=>v==null?'-':Math.round(v)+'%',fmtS=v=>v==null?'-':Math.round(v)+'s',fmtN=v=>v==null?'-':(+v).toLocaleString();
+function perfRow(vals){return h('tr',{},...vals.map(x=>h('td',x instanceof Node?{}:{text:String(x)},x instanceof Node?x:null)))}
+function showPerf(d){
+ perf=d;const n=d.videos.length;
+ $('perfsum').textContent=!n?'Nothing uploaded yet. Uploaded videos appear here with their views and retention.':!d.with_stats?`${n} uploaded. Press Refresh stats to fetch their numbers.`:`${d.with_stats} of ${n} uploaded videos have stats, last fetched ${new Date(d.fetched*1000).toLocaleString()}. YouTube's numbers lag about two days, and private videos have no views.`;
+ $('perfrefresh').disabled=!n;
+ const groups=d.groups[$('perfby').value]||[];
+ $('perfgroups').classList.toggle('hidden',!groups.length);
+ $('perfgroups').querySelector('tbody').replaceChildren(...groups.map(g=>perfRow([g.value,g.videos,fmtN(g.median_views),fmtN(g.total_views),fmtPct(g.avg_view_pct),fmtS(g.avg_view_duration),fmtPct(g.kept_at_half),g.likes_per_1k==null?'-':g.likes_per_1k])));
+ $('perfvids').classList.toggle('hidden',!n);
+ $('perfvids').querySelector('tbody').replaceChildren(...d.videos.map(v=>perfRow([v.id,h('a',{href:v.url,target:'_blank',rel:'noopener',text:v.title}),v.hook.text||'-',v.voice,v.has_stats?fmtN(v.views):'-',v.has_stats?fmtPct(v.avg_view_pct):'-',v.retention&&v.retention['0.5']!=null?fmtPct(v.retention['0.5']*100):'-'])));
+}
+$('perfby').onchange=()=>perf&&showPerf(perf);
+$('perfrefresh').onclick=async()=>{const b=$('perfrefresh');b.disabled=true;$('perfmsg').textContent='Fetching stats from YouTube…';
+ try{const r=await api('/api/analytics/refresh',{});$('perfmsg').textContent=r.message||'Updated.';showPerf(r);loadStories()}catch(e){$('perfmsg').textContent=e.message;b.disabled=false}};

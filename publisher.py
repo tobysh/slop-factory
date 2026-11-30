@@ -49,6 +49,7 @@ TOKEN_FILE = SECRETS_DIR / "youtube_token.json"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+# Upload, plus read-only YouTube Analytics so analytics.py can compare how videos perform.
 SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/yt-analytics.readonly"
 PLATFORM = "youtube"
 MAX_ATTEMPTS = 3
@@ -250,7 +251,7 @@ def authorize(open_browser=True, log=print):
         raise PublishError("Google did not return a refresh token. Remove this app at "
                            "https://myaccount.google.com/permissions and sign in again.")
     _write_private(TOKEN_FILE, {"refresh_token": token["refresh_token"]})
-    log(f"Saved {TOKEN_FILE}. Uploads are now possible.")
+    log(f"Saved {TOKEN_FILE}. Uploads and stats (python analytics.py refresh) are now possible.")
 
 
 def _access_token():

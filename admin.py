@@ -154,6 +154,8 @@ def wipe(categories, loc=None, confirm=None, log=print):
                     report["deleted"]["premises"] = con.execute("DELETE FROM premises").rowcount
                 if "history" in chosen and has_uploads:
                     report["deleted"]["history"] = con.execute("DELETE FROM uploads").rowcount
+                    if _has_table(con, "video_stats"):   # stats of uploads that are no longer recorded
+                        con.execute("DELETE FROM video_stats")
                 # Restart numbering only when nothing that refers to old ids is left.
                 if everything:
                     con.execute("DELETE FROM sqlite_sequence WHERE name IN ('stories', 'premises')")

@@ -189,12 +189,6 @@ for those use the finished `videos/NNNNN.mp4` and its `.json` (title, descriptio
 3. Run `.venv/bin/python publisher.py auth youtube` and sign in with the account that owns the
    channel. A refresh token is saved to `secrets/youtube_token.json` (both files are gitignored).
 
-**Learning from viewers.** Two days after upload, `analytics.py sync` fetches views, average
-watch time and % watched into the `video_stats` table. `analytics.py report` shows which genres and
-scores actually hold viewers, so you can tune `pass_mean` and the hook rules against real results
-(it never changes your own ratings). If you signed in before analytics existed, run
-`publisher.py auth youtube` again to grant the extra read-only permission.
-
 **Everyday use**
 
 ```sh
@@ -220,6 +214,25 @@ Things to know:
   AI content is what YouTube's inauthentic-content policy targets, so keep a human in the loop.
 - A failed upload is retried up to three times; approving it again resets that. Running out of
   quota stops the run and leaves videos queued.
+
+**Tracking performance**
+
+`analytics.py` reads views, watch time, average percentage viewed, likes and the audience
+retention curve of every uploaded video from the YouTube Analytics API and keeps the latest
+numbers in `stories.db` (table `video_stats`). The Library tab's **Performance on YouTube** panel
+compares them by genre, voice, hook length, hook style (statement, question, dialogue) and
+whether the upload title came from the model, and lists each video with its opening line.
+
+```sh
+.venv/bin/python analytics.py refresh      # fetch stats (at most every 6 hours; --force to override)
+.venv/bin/python analytics.py report       # the same comparison in the terminal
+```
+
+One-time setup, if you signed in before this existed: enable **YouTube Analytics API** in the
+same Google Cloud project, then run `publisher.py auth youtube` again so the sign-in includes
+read-only analytics access. YouTube's numbers lag about two days and private videos have no views.
+Voices are recorded in each video's `.json` from now on; older videos show "not recorded".
+`scripts/daily.sh` refreshes stats at the end of its pass.
 
 ## Activity and logs
 

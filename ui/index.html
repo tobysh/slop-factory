@@ -113,6 +113,17 @@
 <section id="tab-library" class="page hidden">
  <header class="page-head"><div><h1>Library</h1><p>Read, rate and render. Keys: <kbd>j</kbd>/<kbd>k</kbd> move, <kbd>1</kbd>–<kbd>0</kbd> rate, <kbd>/</kbd> search, <kbd>Esc</kbd> close.</p></div>
   <div class="head-actions"><button class="btn secondary" id="library-render">Render missing videos</button><button class="btn primary" id="import-open">Add a story</button></div></header>
+ <details class="card perf" id="perf">
+  <summary><strong>Performance on YouTube</strong> <span class="sub" id="perfsum">Loading…</span></summary>
+  <div class="perf-tools">
+   <label for="perfby">Compare by</label>
+   <select id="perfby"><option value="genre">Genre</option><option value="voice">Voice</option><option value="hook_length">Hook length</option><option value="hook_kind">Hook style</option><option value="title_source">Upload title</option></select>
+   <button class="btn secondary sm" id="perfrefresh" type="button">Refresh stats</button>
+   <span class="sub" id="perfmsg" role="status"></span>
+  </div>
+  <table class="perf-table hidden" id="perfgroups"><thead><tr><th>Group</th><th>Videos</th><th>Median views</th><th>Total views</th><th title="Average share of the video watched. Over 100% means viewers loop it.">Avg viewed</th><th>Avg watch</th><th title="Viewers still watching halfway through, from YouTube's retention curve.">Kept at 50%</th><th>Likes per 1k</th></tr></thead><tbody></tbody></table>
+  <details class="hidden" id="perfvids"><summary class="sub">Each uploaded video</summary><table class="perf-table"><thead><tr><th>#</th><th>Title</th><th>Hook</th><th>Voice</th><th>Views</th><th>Avg viewed</th><th>Kept at 50%</th></tr></thead><tbody></tbody></table></details>
+ </details>
  <div class="lib" id="lib">
   <div class="lib-list">
    <div class="lib-tools">

@@ -33,10 +33,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import admin
+import analytics
 import app_config
 import naming
 import publisher
-from analytics import pearson
 import readiness
 import story_engine as se
 import video_stage as vs
@@ -96,6 +96,7 @@ LOG = LogBuf()
 LIVE = LiveOutput()
 JOB = {"running": False, "phase": "", "genre": "", "count": 0, "words": 0, "workers": 1, "made": 0, "error": ""}
 JOB_LOCK = threading.Lock()
+STATS_LOCK = threading.Lock()   # one YouTube stats refresh at a time
 
 
 def job_main(genre, count, words, workers, render, fmt, ask_style=None, split_minutes=0, video_ids=None, fit_to_short=None):
@@ -203,6 +204,18 @@ def model_mean(scores):
     return round(sum(v) / len(v), 2) if v else None
 
 
+def pearson(xs, ys):
+    n = len(xs)
+    if n < 3:
+        return None
+    mx, my = sum(xs) / n, sum(ys) / n
+    sx = sum((x - mx) ** 2 for x in xs) ** 0.5
+    sy = sum((y - my) ** 2 for y in ys) ** 0.5
+    if sx == 0 or sy == 0:
+        return None
+    return round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy), 2)
+
+
 def set_rating(sid, rating):
     if rating is not None:
         rating = float(rating)
@@ -232,6 +245,44 @@ def video_path(sid):
     return naming.find(vs.VIDEO_DIR, sid, ".mp4")
 
 
+def story_stats(con, sid=None):
+    """Latest YouTube stats by story id (all stories, or one). Empty before the first refresh."""
+    try:
+        rows = con.execute("SELECT story_id, views, avg_view_pct, avg_view_duration, likes, fetched FROM video_stats "
+                           "WHERE platform='youtube'" + (" AND story_id=?" if sid is not None else ""),
+                           (() if sid is None else (sid,))).fetchall()
+    except Exception:  # no video_stats table yet: stats were never fetched
+        return {}
+    return {r[0]: {"views": r[1], "avg_view_pct": r[2], "avg_view_duration": r[3], "likes": r[4], "fetched": r[5]}
+            for r in rows}
+
+
+def stats_summary():
+    con = analytics.open_db(se.DB_PATH)
+    try:
+        return analytics.summary(con, vs.VIDEO_DIR)
+    finally:
+        con.close()
+
+
+def refresh_stats(force=False):
+    if not STATS_LOCK.acquire(blocking=False):
+        raise ValueError("Stats are already being fetched. Wait a moment and try again.")
+    try:
+        con = analytics.open_db(se.DB_PATH)
+        notes = []
+        try:
+            analytics.refresh(con, force=force, log=notes.append)
+        finally:
+            con.close()
+        return {"ok": True, "message": " ".join(n.replace("[warn] ", "").replace("[stats] ", "") for n in notes),
+                **stats_summary()}
+    finally:
+        STATS_LOCK.release()
+
+
+
+
 def list_stories(include_rejected=False):
     con = db()
     rows = con.execute(
@@ -243,13 +294,15 @@ def list_stories(include_rejected=False):
         uploads = dict(con.execute("SELECT story_id, status FROM uploads WHERE platform=?", (publisher.PLATFORM,)).fetchall())
     except sqlite3.OperationalError:  # no uploads table yet: nothing has been queued
         uploads = {}
+    stats = story_stats(con)
     con.close()
     out = []
     for i, created, genre, title, body, scores, rating, status in rows:
         sc = json.loads(scores or "{}")
         out.append({"id": i, "created": created, "genre": genre, "title": title, "words": len(body.split()),
                     "scores": sc, "model_mean": model_mean(sc), "human_rating": rating, "status": status,
-                    "has_video": video_path(i) is not None, "upload": uploads.get(i)})
+                    "has_video": video_path(i) is not None, "upload": uploads.get(i),
+                    "views": (stats.get(i) or {}).get("views")})
     return out
 
 
@@ -306,6 +359,7 @@ def set_upload_status(ids, status):
 def get_story(sid):
     con = db()
     r = con.execute("SELECT id, genre, premise, twist, title, body, scores, human_rating, status FROM stories WHERE id=?", (sid,)).fetchone()
+    stats = story_stats(con, sid).get(sid)
     con.close()
     if not r:
         return None
@@ -320,7 +374,7 @@ def get_story(sid):
             "scores": json.loads(r[6] or "{}"), "words": len(r[5].split()), "human_rating": r[7],
             "has_video": video_path(sid) is not None, "video_meta": meta,
             "video_file": video_path(sid).name if video_path(sid) else None,
-            "file_stem": naming.stem(r[0], r[1], r[4]), "status": r[8]}
+            "file_stem": naming.stem(r[0], r[1], r[4]), "status": r[8], "stats": stats}
 
 
 def override_rejection(sid):
@@ -727,6 +781,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "confirm": admin.CONFIRM_WORD})
             if u.path == "/api/calibration":
                 return self._json(calibration())
+            if u.path == "/api/analytics":
+                return self._json(stats_summary())
             if u.path == "/api/stories":
                 return self._json(list_stories(include_rejected=True))
             if u.path == "/api/story":
@@ -886,6 +942,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/story/rating":
                 set_rating(int(d["id"]), d.get("rating"))
                 return self._json({"ok": True, "calibration": calibration()})
+            if path == "/api/analytics/refresh":
+                return self._json(refresh_stats(bool(d.get("force"))))
             if path == "/api/stop":
                 se.STOP.set()
                 JOB["stopping"] = JOB.get("running", False)
