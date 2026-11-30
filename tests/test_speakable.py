@@ -16,3 +16,16 @@ class SpeakableTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MusicTests(unittest.TestCase):
+    def test_genre_folder_wins_otherwise_shared_tracks(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "horror").mkdir()
+            (root / "horror" / "dread.mp3").touch()
+            shared = [root / "bright.mp3"]
+            self.assertEqual([p.name for p in vs.tracks_for("horror", shared, root)], ["dread.mp3"])
+            self.assertEqual(vs.tracks_for("revenge", shared, root), shared)

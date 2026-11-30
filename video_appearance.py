@@ -11,6 +11,9 @@ DEFAULTS = {
     # background footage
     'footage_crop_x': 0.5, 'footage_zoom': 1.0, 'footage_dim': 0.0, 'footage_blur': 0,
     'footage_saturation': 1.0, 'footage_vignette': False,
+    'footage_grade': 'none', 'footage_contrast': 1.0, 'footage_brightness': 0.0, 'footage_grain': 0,
+    # custom graphic (a PNG from assets/graphics/: logo, sticker, frame)
+    'graphic': '', 'graphic_x': 0.85, 'graphic_y': 0.1, 'graphic_size': 0.2, 'graphic_opacity': 1.0,
     # title card
     'card': 'post', 'card_name': 'Story Time', 'card_handle': '',
     'read_title': True, 'title_secs': 3.0, 'card_width': 0.86,
@@ -52,17 +55,21 @@ RANGES = {'title_secs': (0, 15), 'card_width': (0.5, .95), 'card_y': (.15, .85),
           'footage_saturation': (0, 2), 'card_name_scale': (.6, 1.6), 'card_avatar_scale': (.6, 1.6),
           'card_line_height': (1, 1.6), 'card_border_width': (0, 8), 'card_fade_in': (0, 1), 'card_fade_out': (0, 1),
           'title_wrap_chars': (12, 40), 'caption_pop': (0, 10), 'caption_x': (.1, .9),
-          'progress_track_opacity': (0, 1)}
+          'progress_track_opacity': (0, 1), 'footage_contrast': (.5, 1.6), 'footage_brightness': (-.3, .3),
+          'footage_grain': (0, 40), 'graphic_x': (0, 1), 'graphic_y': (0, 1), 'graphic_size': (.05, 1),
+          'graphic_opacity': (.1, 1)}
 INTEGERS = ('caption_words', 'card_radius', 'progress_height', 'footage_blur', 'card_border_width',
-            'title_wrap_chars', 'caption_pop')
+            'title_wrap_chars', 'caption_pop', 'footage_grain')
 COLORS = ('card_background', 'card_text', 'card_muted', 'card_accent', 'caption_color', 'caption_base_color',
           'caption_outline_color', 'caption_box_color', 'progress_color', 'card_border_color', 'watermark_color',
           'progress_track_color')
 BOOLS = ('captions', 'caption_animation', 'read_title', 'card_avatar', 'card_awards', 'card_footer',
          'caption_bold', 'caption_uppercase', 'caption_box', 'progress_bar', 'footage_vignette', 'caption_italic')
 CHOICES = {'card': ('post', 'text', 'off'), 'card_align': ('left', 'center'),
-           'caption_highlight': ('karaoke', 'off'), 'progress_position': ('top', 'bottom')}
+           'caption_highlight': ('karaoke', 'off'), 'progress_position': ('top', 'bottom'),
+           'footage_grade': ('none', 'warm', 'cool', 'noir', 'horror', 'vhs')}
 CHOICE_ERRORS = {'card': 'Choose a post card, text title or no card.'}
+GRAPHIC_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}\.(?:png|webp)', re.IGNORECASE)
 FONT_RE = re.compile(r'[A-Za-z0-9 -]{1,60}')
 
 
@@ -111,6 +118,8 @@ def validate(data, base=None):
         raise ValueError('Use a font family name with letters, spaces and numbers.')
     if not isinstance(result['caption_font'], str) or (result['caption_font'] and not FONT_RE.fullmatch(result['caption_font'])):
         raise ValueError('Use a caption font name with letters, spaces and numbers, or leave it blank.')
+    if not isinstance(result['graphic'], str) or (result['graphic'] and not GRAPHIC_RE.fullmatch(result['graphic'])):
+        raise ValueError('Choose a .png or .webp graphic from the list, or none.')
     result['card_name'] = _line(result['card_name'], 'card_name', 1, 40, 'Channel name')
     result['card_handle'] = _line(result['card_handle'], 'card_handle', 0, 30, 'Handle')
     result['watermark'] = _line(result['watermark'], 'watermark', 0, 40, 'Watermark')
@@ -120,18 +129,44 @@ def validate(data, base=None):
     return result
 
 
+GRADES = {
+    'warm': 'colorbalance=rs=.08:gs=.02:bs=-.08:rm=.06:bm=-.06',
+    'cool': 'colorbalance=rs=-.06:bs=.1:rm=-.04:bm=.08',
+    'noir': 'hue=s=0,eq=contrast=1.25',
+    'horror': 'eq=saturation=.55:contrast=1.15:brightness=-.04,colorbalance=gs=.03:bs=.06:bm=.04',
+    'vhs': 'eq=saturation=1.3:contrast=1.05,colorbalance=rs=.05:bs=.05,noise=alls=10:allf=t',
+}
+
+
 def footage_look(style):
     """ffmpeg filters for the background footage's look (empty when nothing is changed)."""
     parts = []
     if style['footage_saturation'] != 1:
         parts.append(f"eq=saturation={style['footage_saturation']:.2f}")
+    if style['footage_contrast'] != 1 or style['footage_brightness'] != 0:
+        parts.append(f"eq=contrast={style['footage_contrast']:.2f}:brightness={style['footage_brightness']:.2f}")
+    if style['footage_grade'] in GRADES:
+        parts.append(GRADES[style['footage_grade']])
     if style['footage_blur'] > 0:
         parts.append(f"gblur=sigma={style['footage_blur']}")
+    if style['footage_grain'] > 0:
+        parts.append(f"noise=alls={style['footage_grain']}:allf=t+u")
     if style['footage_vignette']:
         parts.append('vignette=PI/5')
     if style['footage_dim'] > 0:
         parts.append(f"drawbox=c=black@{style['footage_dim']:.2f}:t=fill")
     return ','.join(parts)
+
+
+def graphic_filters(style, W, index):
+    """Filter chain for the custom graphic input `index`, ending in the label [gr] (sized and faded to the settings)."""
+    return (f"[{index}:v]format=rgba,scale={max(2, round(W * style['graphic_size'] / 2) * 2)}:-2,"
+            f"colorchannelmixer=aa={style['graphic_opacity']:.2f}[gr]")
+
+
+def graphic_overlay(style):
+    """The overlay filter that puts [gr] with its centre at the chosen point (shared by the render and the preview)."""
+    return f"overlay=W*{style['graphic_x']}-w/2:H*{style['graphic_y']}-h/2:eof_action=pass"
 
 
 def footage_fit(W, H, crop_x, style):

@@ -14,7 +14,9 @@ Setup (in the same virtualenv as story_engine.py):
 
 Folders (next to the script):
     footage/   your gameplay recordings (.mp4 .mkv .mov .webm)
-    music/     optional background tracks (.mp3 .wav ...). Use music you have rights to.
+    music/     optional background tracks (.mp3 .wav ...). Use music you have rights to. Tracks in
+               music/<genre>/ (e.g. music/horror/) are used only for that genre; loose tracks suit every genre
+               that has no folder of its own.
     assets/avatar.png   optional: your channel picture for the opening card (square image)
     videos/    output: 00003.mp4 plus 00003.json (title, description, tags for upload)
 
@@ -186,6 +188,12 @@ def list_files(folder: Path, exts) -> list[Path]:
         return []
     # resolved: ffmpeg runs from a temporary folder, so relative paths would not be found
     return sorted(p.resolve() for p in folder.iterdir() if p.suffix.lower() in exts and p.is_file())
+
+
+def tracks_for(genre: str, music_files, folder: Path | None = None):
+    """Music for one genre: tracks in music/<genre>/ if that folder has any, else the shared tracks in music/."""
+    own = list_files((folder or MUSIC_DIR) / genre, AUDIO_EXT) if genre else []
+    return own or music_files
 
 
 # ----------------------------------------------------------------- voice
@@ -624,6 +632,20 @@ def avatar_file():
                  if str(p) not in ("", ".") and p.is_file()), None)
 
 
+def graphic_file(name):
+    """assets/graphics/<name> for a graphic chosen in the design, or None (unset, missing, or a symlink)."""
+    if not name or not video_appearance.GRAPHIC_RE.fullmatch(name):
+        return None
+    path = ASSETS_DIR / "graphics" / name
+    return path if path.is_file() and not path.is_symlink() else None
+
+
+def graphic_choices():
+    folder = ASSETS_DIR / "graphics"
+    return sorted(p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink()
+                  and video_appearance.GRAPHIC_RE.fullmatch(p.name)) if folder.is_dir() else []
+
+
 def make_card(title: str, W: int, name: str, out: Path, appearance=None, regions=None):
     """Draw the social-post style headline card as a transparent PNG. Returns the path, or None without pillow.
 
@@ -931,6 +953,10 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
         cmd += ["-stream_loop", "-1", "-ss", f"{music_start:.2f}", "-i", str(music)]
     if card:
         cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{card_end:.2f}", "-i", str(card)]
+    graphic = graphic_file(style["graphic"])
+    if graphic:
+        gi = n + (1 if music else 0) + 1 + (1 if card else 0)   # after the footage, voice, music and card inputs
+        cmd += ["-loop", "1", "-framerate", str(FPS), "-t", f"{total:.2f}", "-i", str(graphic)]
     fit = video_appearance.footage_fit(W, H, crop_x, style)
     fc = [f"[{i}:v]{fit},fps={FPS},format=yuv420p[v{i}]" for i in range(n)]
     look = video_appearance.footage_look(style)   # applied once after the cuts are joined
@@ -944,9 +970,14 @@ def render(segs, audio, music, ass_name, W, H, crop_x, enc_args, out, total, wor
             fades.append(f"fade=t=out:st={max(0.0, card_end - style['card_fade_out']):.2f}:d={style['card_fade_out']:.2f}:alpha=1")
         fc.append(f"[{ci}:v]" + ",".join(["format=rgba", *fades]) + "[card]")
         fc.append(f"[vc][card]overlay=(W-w)/2:(H-h)*{style['card_y']}:eof_action=pass[vc2]")
-        fc.append(f"[vc2]ass={ass_name}[vout]")
+        last = "vc2"
     else:
-        fc.append(f"[vc]ass={ass_name}[vout]")
+        last = "vc"
+    if graphic:   # under the captions, over the card
+        fc.append(video_appearance.graphic_filters(style, W, gi))
+        fc.append(f"[{last}][gr]{video_appearance.graphic_overlay(style)}[vg]")
+        last = "vg"
+    fc.append(f"[{last}]ass={ass_name}[vout]")
     # loudnorm upsamples internally, so resample back to 48 kHz after it
     if music:
         fade_at = max(0.0, total - 1.5)
@@ -1171,6 +1202,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         con.close()
         raise LookupError(f"No approved story with id {sid}")  # not SystemExit: the rest of the batch carries on
     _, genre, title, body, scores = row
+    music_files = tracks_for(genre, music_files)
     try:
         meta_scores = json.loads(scores or "")
     except (TypeError, ValueError):
