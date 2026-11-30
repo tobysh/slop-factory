@@ -774,8 +774,21 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None, regions
     return out
 
 
+_AITA_SPOKEN = [
+    (re.compile(r"\bwibta\b", re.I), "Would I be wrong"),
+    (re.compile(r"\b(?:aitah?|am i the (?:asshole|a-hole|jerk))\b", re.I), "Am I wrong"),
+]
+
+
+def speakable(text: str) -> str:
+    """Forum shorthand read the way a person would say it: 'AITA for' and 'Am I The Asshole for' become 'Am I wrong for'."""
+    for pattern, spoken in _AITA_SPOKEN:
+        text = pattern.sub(spoken, text)
+    return text
+
+
 def spoken_title(title: str) -> str:
-    title = title.strip()
+    title = speakable(title.strip())
     return title if re.search(r"[.!?]$", title) else title + "."
 
 
@@ -1177,7 +1190,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
     t0 = time.time()
     try:
         head = spoken_title(title) if args.read_title else ""
-        text = (head + "\n\n" if head else "") + body
+        text = (head + "\n\n" if head else "") + speakable(body)
         print(f"[{sid:05d}] {title[:80]}  ({len(body.split())} words, {args.format}, encoder: {enc_name})")
         speed, pitch = getattr(args, "speed", 1.0), getattr(args, "pitch", 0.0)
         # With a voice speed set, that speed is the whole speed-up: the speaking rate applies only at 1.0x.
