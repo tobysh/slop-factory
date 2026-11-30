@@ -195,6 +195,19 @@ CRAFT = """- This is real horror: psychological or body horror in the style of o
 - Never end by waking up, "it was all in my head", a time-skip to a calm epilogue, police, arrests or
   tidy consequences, a passive realisation with no action, or regret ('I should have turned on the
   light'). Do not explain what the entity is. Leave one question open.
+- It must make sense. Before writing, decide privately what is really happening and why (who or what is
+  doing it, what it needs, what the rule is). Never state it, but every detail, the climax and the sting must
+  follow from it, so a listener who thinks it over finds one consistent answer. Unexplained is fine;
+  arbitrary is not. Keep ONE wrongness: do not stack unrelated changes (a tilt, a craving, grey nails and a
+  delivery) that never connect.
+- Plant and pay off. The climax and the sting must use something established in the first half (the rule,
+  the object, the phrase, the person). Never introduce the key fact in the final third ("I realised I had
+  already delivered the crate") without an earlier moment that quietly set it up. Every named person and
+  odd detail either matters later or is cut.
+- Stay in scene and stay consistent about the narrator's agency: say whether they choose, resist or are
+  controlled, and keep to it. Show events as they happen, with concrete things people do and say. Avoid
+  abstract or metaphorical description of the wrongness ('geometry of my skull', 'tectonic shift', 'structural
+  realignment'): describe what could be photographed or heard.
 - Style examples are references only. Match their patience and specificity, never reuse plots or lines.
 """
 
@@ -208,7 +221,8 @@ BEATS_ENDING = ("Reserve the last third for escalation to a CLIMAX scene in whic
 
 PREMISE_NOTE = ("For horror, the 'twist' field must be the concrete climax and sting: what the narrator does in the "
                 "final scene, what it costs them, and the last specific image. A vague realisation ('they realise "
-                "they were being watched') is not enough.")
+                "they were being watched') is not enough. Also give the hidden logic: one private sentence, never to be "
+                "told, of what is really happening, plus the early detail that the climax pays off.")
 
 HEADLINE = ("a shocking first-person title, 8-18 words, in the style of no-sleep forum posts. Lead with the most "
             "disturbing specific fact and make the stakes clear: a time, a number, a person, what changed. State it "
@@ -233,6 +247,11 @@ This story is HORROR for a no-sleep style channel. Judge it as horror, not as a 
   is fine and should not be penalised. Score LOW for an ending that is only a realisation or a description,
   a passive narrator, waking up or "it was in my head", a time-skip epilogue, police or tidy consequences,
   explaining the monster, a moral, or anything that releases the tension.
+- coherence: the events must follow from each other and point to one consistent hidden answer. Score LOW
+  (below 5 on structure and twist) when the climax or sting depends on a fact never planted earlier, when
+  unrelated oddities pile up without connecting, when the narrator's agency contradicts itself, or when
+  the prose is abstract metaphor instead of concrete scenes. An unexplained cause is fine; a story that
+  makes no sense on reflection is not.
 - pacing: dread builds steadily; each paragraph adds a new, worse implication.
 - voice: a plain, believable narrator. Penalise melodrama, exclamations and stock phrases ('my blood ran
   cold', 'a chill ran down my spine').
@@ -246,5 +265,5 @@ This story is HORROR for a no-sleep style channel. Judge it as horror, not as a 
 JUDGE_NOTE = """This is horror. Judge which is more frightening and unsettling when heard aloud: specific, flatly
 stated wrong details, steadily building dread, restraint, and an ending that culminates: a climax scene where
 the narrator acts and loses something, then a short sting. An unexplained mystery is a strength, not a flaw;
-a passive realisation, a waking-up reset or a calm epilogue is a flaw. Penalise melodrama, gore, stock scare phrases, explaining
+a passive realisation, a waking-up reset or a calm epilogue is a flaw. Penalise incoherence: a climax that is not set up, unconnected oddities, or contradictory narrator agency, and abstract metaphor in place of concrete scenes. Penalise melodrama, gore, stock scare phrases, explaining
 the entity and tidy reassurance. Ignore differences in length."""

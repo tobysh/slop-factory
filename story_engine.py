@@ -1186,7 +1186,7 @@ Return JSON: {{"body": "this part of the story only"{bait_json}}}""")
 def check_continuity(story: dict, genre: str = "") -> list[str]:
     """A separate editor pass: returns the continuity problems a listener would notice (empty list = fine)."""
     system = "You are a meticulous continuity editor for narrated fiction. Reply with JSON only."
-    unpaid = ("- a twist that contradicts earlier facts. Horror may leave its central mystery unexplained: that is deliberate.\n"
+    unpaid = ("- a twist that contradicts earlier facts, or a climax that relies on a fact never mentioned earlier. Horror may leave its central mystery unexplained: that is deliberate.\n"
               "  A narrator who doubts their own memory is deliberate too: only flag facts that contradict each other without a reason."
               if genre == "horror" else
               "- set-ups that are never paid off, a twist that contradicts earlier facts, or a central motive\n"
