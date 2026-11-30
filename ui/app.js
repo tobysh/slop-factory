@@ -618,11 +618,12 @@ const DESIGN_PRESETS={
 };
 let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0,avatarState={};
 const fmtValue=(f,v)=>f==='pct'?Math.round(v*100)+'%':f==='x'?v.toFixed(2)+'×':f==='px'?v+' px':f==='s'?v.toFixed(2)+' s':String(v);
-function designField(f){
+// `prefix` 'qa-' builds a copy for the preview's quick-edit panel; it writes through to the 'va-' control.
+function designField(f,prefix='va-'){
  if(f.sub)return h('div',{class:'design-sub',text:f.sub,dataset:{when:DESIGN_WHEN.push(f.when)-1}});
- const id='va-'+f.k,full=f.full||f.type==='range';
+ const id=prefix+f.k,full=f.full||f.type==='range';
  let control;
- if(f.type==='avatar')control=h('div',{class:'avatar-row',id:'avatar-row'});
+ if(f.type==='avatar')control=prefix==='va-'?h('div',{class:'avatar-row',id:'avatar-row'}):null;
  else if(f.type==='check')control=h('label',{class:'check'},h('input',{type:'checkbox',id}),f.label);
  else if(f.type==='select')control=h('select',{id},...f.options.map(([v,l])=>new Option(l,v)));
  else if(f.type==='color'){const pick=h('input',{type:'color',id,'aria-label':f.label});const hex=h('input',{type:'text',maxlength:7,'aria-label':f.label+' hex',dataset:{hexFor:id}});control=h('div',{class:'color-field'},pick,hex)}
@@ -634,16 +635,18 @@ function designField(f){
 }
 const DESIGN_WHEN=[];
 $('design-groups').replaceChildren(
- ...DESIGN.map(g=>h('div',{class:'card'},h('div',{class:'card-head'},h('h2',{text:g.title})),h('div',{class:'design-grid'},...g.fields.map(designField)))),
+ ...DESIGN.map(g=>h('div',{class:'card'},h('div',{class:'card-head'},h('h2',{text:g.title})),h('div',{class:'design-grid'},...g.fields.map(f=>designField(f))))),
  h('datalist',{id:'video-fonts'},...['Noto Sans','Noto Serif','DejaVu Sans','Liberation Sans','Liberation Serif','sans','serif'].map(f=>h('option',{value:f}))));
 $('design-presets').replaceChildren(...Object.keys(DESIGN_PRESETS).map(name=>h('button',{type:'button',text:name,onclick:()=>{setVideoValues({...videoValues(),...DESIGN_PRESETS[name]});queueVideoPreview();toast(`Applied “${name}”. Save the design to keep it.`,'info',2500)}})));
 function videoValues(){const v={};for(const key of videoKeys){const el=$('va-'+key);if(!el)continue;v[key]=el.type==='checkbox'?el.checked:['range','number'].includes(el.type)?Number(el.value):el.value}return v}
 function setVideoValues(value){for(const [key,v] of Object.entries(value)){const el=$('va-'+key);if(el){if(el.type==='checkbox')el.checked=v;else el.value=v}}videoLabels()}
 function videoLabels(){
  const v=videoValues();
- document.querySelectorAll('#design-groups output[data-value]').forEach(el=>{el.textContent=fmtValue(el.dataset.fmt,v[el.dataset.value])});
- document.querySelectorAll('#design-groups [data-hex-for]').forEach(el=>{if(document.activeElement!==el)el.value=$(el.dataset.hexFor).value.toUpperCase()});
- document.querySelectorAll('#design-groups [data-when]').forEach(el=>{const w=DESIGN_WHEN[+el.dataset.when];el.classList.toggle('hidden',!!w&&!w(v))});
+ // quick-edit copies follow the main controls
+ document.querySelectorAll('#vp-quick [id^="qa-"]').forEach(el=>{const src=$('va-'+el.id.slice(3));if(!src||document.activeElement===el)return;if(el.type==='checkbox')el.checked=src.checked;else el.value=src.value});
+ document.querySelectorAll('#tab-video output[data-value]').forEach(el=>{el.textContent=fmtValue(el.dataset.fmt,v[el.dataset.value])});
+ document.querySelectorAll('#tab-video [data-hex-for]').forEach(el=>{if(document.activeElement!==el)el.value=$(el.dataset.hexFor).value.toUpperCase()});
+ document.querySelectorAll('#tab-video [data-when]').forEach(el=>{const w=DESIGN_WHEN[+el.dataset.when];el.classList.toggle('hidden',!!w&&!w(v))});
 }
 function videoDirty(){$('va-bar').classList.toggle('hidden',JSON.stringify(videoValues())===JSON.stringify(videoSaved))}
 function renderAvatar(){
@@ -672,8 +675,11 @@ function queueVideoPreview(){videoLabels();videoDirty();previewRevision++;clearT
 async function renderVideoPreview(){
  if(!videoLoaded)return;if(previewBusy){previewDirty=true;return}
  previewBusy=true;previewDirty=false;const revision=previewRevision;$('vp-message').textContent='Rendering preview…';
- try{const blob=await postBlob('/api/video/preview',{video:videoValues(),format:$('vp-format').value,stage:$('vp-stage').value,title:$('vp-title').value,caption:$('vp-caption').value,footage:$('vp-footage').value,frame_at:Number($('vp-frame').value)});
+ try{const r=await fetch('/api/video/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({video:videoValues(),format:$('vp-format').value,stage:$('vp-stage').value,title:$('vp-title').value,caption:$('vp-caption').value,footage:$('vp-footage').value,frame_at:Number($('vp-frame').value)})});
+  if(!r.ok){let msg=`Request failed (${r.status}).`;try{msg=(await r.json()).error||msg}catch(e){}throw new Error(msg)}
+  const blob=await r.blob();let layout=null;try{layout=JSON.parse(r.headers.get('X-Preview-Layout')||'null')}catch(e){}
   if(revision!==previewRevision){previewDirty=true;return}
+  setPreviewLayout(layout);
   const next=URL.createObjectURL(blob);$('vp-image').src=next;$('vp-image').classList.remove('hidden');$('vp-placeholder').classList.add('hidden');
   $('vp-framebox').style.aspectRatio=$('vp-format').value==='vertical'?'9 / 16':'16 / 9';
   $('vp-download').href=next;$('vp-download').classList.remove('hidden');if(videoPreviewUrl)URL.revokeObjectURL(videoPreviewUrl);videoPreviewUrl=next;
@@ -691,6 +697,123 @@ $('appearance-controls').addEventListener('change',e=>{
  if(e.target.id==='vp-frame')localStorage.setItem('previewFrame',e.target.value);
  if(e.target.tagName==='SELECT'||e.target.type==='checkbox')queueVideoPreview();
 });
+/* ---- click and drag on the preview */
+// The server measures where each element landed (video_preview.render_preview_layout); clicking one opens
+// its settings beside the preview, and dragging moves it by changing the position settings it reports.
+const PREVIEW_PARTS={
+ footage:{label:'Background footage',keys:['footage_crop_x','footage_zoom','footage_dim','footage_blur','footage_saturation','footage_vignette']},
+ card:{label:'Title card',keys:['card','card_y','card_width','card_background','card_opacity','card_radius','card_shadow','card_padding','card_border_width','card_border_color']},
+ card_avatar:{label:'Avatar',keys:['card_avatar','card_avatar_scale','card_accent'],more:'_avatar'},
+ card_name:{label:'Channel name',keys:['card_name','card_handle','card_name_scale','card_text']},
+ card_awards:{label:'Award row',keys:['card_awards','card_award_emoji']},
+ card_title:{label:'Headline',keys:['font','card_text','card_font_scale','card_align','card_line_height']},
+ card_footer:{label:'Like, comment and share row',keys:['card_footer','card_share_label','card_muted']},
+ title_text:{label:'Title text',keys:['font','card_text','card_background','card_opacity','card_font_scale','title_wrap_chars','card_y']},
+ captions:{label:'Captions',keys:['caption_font','caption_scale','caption_base_color','caption_color','caption_box','caption_box_color','caption_uppercase','caption_words','caption_x','caption_y','caption_y_horizontal']},
+ next_part:{label:'Next-part caption',keys:['next_part_text','caption_y','caption_y_horizontal']},
+ watermark:{label:'Watermark',keys:['watermark','watermark_color','watermark_opacity','watermark_scale','watermark_y']},
+ progress:{label:'Progress bar',keys:['progress_bar','progress_color','progress_position','progress_height','progress_track_opacity','progress_track_color']},
+};
+const DESIGN_FIELDS=Object.fromEntries(DESIGN.flatMap(g=>g.fields).filter(f=>f.k).map(f=>[f.k,f]));
+let previewItems=[],previewSelected=null,previewDrag=null,pendingLayout;
+// Card parts move with the card, so dragging the headline drags the whole card.
+const moveFor=item=>item.move||(item.kind.startsWith('card_')&&(previewItems.find(i=>i.kind==='card')||{}).move)||null;
+function setPreviewLayout(layout){
+ if(previewDrag){pendingLayout=layout;return}
+ previewItems=layout&&Array.isArray(layout.items)?layout.items:[];drawHotspots();
+}
+function drawHotspots(){
+ const box=$('vp-hotspots');
+ box.replaceChildren(...previewItems.map((item,i)=>{
+  const part=PREVIEW_PARTS[item.kind];if(!part)return null;
+  const [x,y,w,hh]=item.box,mv=moveFor(item);
+  const el=h('button',{type:'button',class:'hotspot'+(mv?' movable':'')+(previewSelected===item.kind?' selected':''),
+   'aria-label':`Edit ${part.label.toLowerCase()}`+(mv?'. Arrow keys move it.':''),title:part.label+(mv?' · drag to move':''),
+   dataset:{i},style:`left:${x*100}%;top:${y*100}%;width:${w*100}%;height:${hh*100}%`},h('span',{class:'hotspot-label',text:part.label}));
+  return el;
+ }));
+}
+function selectPart(kind){
+ previewSelected=kind;
+ document.querySelectorAll('#vp-hotspots .hotspot').forEach(el=>el.classList.toggle('selected',previewItems[+el.dataset.i].kind===kind));
+ const part=PREVIEW_PARTS[kind],q=$('vp-quick');
+ if(!part){q.replaceChildren(h('p',{class:'hint',text:'Click anything in the preview to edit it here. Drag the card, captions or watermark to move them.'}));return}
+ const fields=part.keys.map(k=>DESIGN_FIELDS[k]).filter(Boolean);
+ const showAll=h('button',{type:'button',class:'btn ghost sm',text:'Show in all settings',onclick:()=>revealFields([part.more,...part.keys].filter(Boolean))});
+ q.replaceChildren(
+  h('div',{class:'quick-head'},h('h3',{text:part.label}),h('span',{class:'spacer'}),showAll,h('button',{type:'button',class:'btn ghost sm icon',title:'Close','aria-label':'Close',text:'×',onclick:()=>selectPart(null)})),
+  h('div',{class:'design-grid'},...fields.map(f=>designField(f,'qa-'))));
+ videoLabels();
+}
+function revealFields(keys){
+ const els=keys.map(k=>k==='_avatar'?$('avatar-row'):$('va-'+k)).filter(Boolean).map(el=>el.closest('.field')).filter(el=>el&&!el.classList.contains('hidden'));
+ if(!els.length)return;
+ els[0].scrollIntoView({behavior:'smooth',block:'center'});
+ els.forEach(el=>{el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')});
+}
+// Move an element by (dx, dy) frame fractions from where the drag started. Returns the applied movement.
+function applyMove(mv,start,dx,dy){
+ const out={x:0,y:0};
+ for(const [axis,d] of [['x',dx],['y',dy]]){
+  if(!mv[axis])continue;
+  const [key,per]=mv[axis],f=DESIGN_FIELDS[key],el=$('va-'+key);if(!f||!el)continue;
+  const step=f.step||.01,value=Math.min(f.max,Math.max(f.min,Math.round((start[key]+d*per)/step)*step));
+  el.value=+value.toFixed(4);out[axis]=(value-start[key])/per;
+ }
+ return out;
+}
+function hotspotEvent(e){const el=e.target.closest('.hotspot');return el?{el,item:previewItems[+el.dataset.i]}:null}
+$('vp-hotspots').addEventListener('pointerdown',e=>{
+ if(e.button!==0)return;
+ const hit=hotspotEvent(e),rect=$('vp-hotspots').getBoundingClientRect();
+ const mv=hit&&moveFor(hit.item);
+ previewDrag={x:e.clientX,y:e.clientY,rect,hit,mv,moved:false,start:videoValues(),box:hit?[...hit.item.box]:null};
+ $('vp-hotspots').setPointerCapture(e.pointerId);
+});
+$('vp-hotspots').addEventListener('pointermove',e=>{
+ const d=previewDrag;if(!d||!d.mv)return;
+ const dx=(e.clientX-d.x)/d.rect.width,dy=(e.clientY-d.y)/d.rect.height;
+ if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<4)return;
+ if(!d.moved){d.moved=true;d.hit.el.classList.add('dragging');selectPart(d.hit.item.kind)}
+ const got=applyMove(d.mv,d.start,dx,dy);
+ d.hit.item.box[0]=d.box[0]+got.x;d.hit.item.box[1]=d.box[1]+got.y;
+ d.hit.el.style.left=d.hit.item.box[0]*100+'%';d.hit.el.style.top=d.hit.item.box[1]*100+'%';
+ queueVideoPreview();
+});
+function endDrag(){
+ const d=previewDrag;if(!d)return;previewDrag=null;
+ if(d.hit)d.hit.el.classList.remove('dragging');
+ if(!d.moved)selectPart(d.hit?d.hit.item.kind:'footage');
+ if(pendingLayout!==undefined){const l=pendingLayout;pendingLayout=undefined;setPreviewLayout(l)}
+}
+$('vp-hotspots').addEventListener('pointerup',endDrag);
+$('vp-hotspots').addEventListener('pointercancel',endDrag);
+$('vp-hotspots').addEventListener('keydown',e=>{
+ const hit=hotspotEvent(e);if(!hit)return;
+ if(e.key==='Escape'){selectPart(null);return}
+ const mv=moveFor(hit.item),dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+ if(!mv||!dir||(dir[0]&&!mv.x)||(dir[1]&&!mv.y))return;
+ e.preventDefault();const n=e.shiftKey?.05:.01;
+ // n is the change in the setting itself; applyMove takes frame fractions
+ const got=applyMove(mv,videoValues(),dir[0]*n/(mv.x?mv.x[1]:1),dir[1]*n/(mv.y?mv.y[1]:1));
+ hit.item.box[0]+=got.x;hit.item.box[1]+=got.y;
+ hit.el.style.left=hit.item.box[0]*100+'%';hit.el.style.top=hit.item.box[1]*100+'%';
+ if(previewSelected!==hit.item.kind)selectPart(hit.item.kind);
+ queueVideoPreview();
+});
+$('vp-hotspots').addEventListener('click',e=>{if(e.detail===0){const hit=hotspotEvent(e);if(hit)selectPart(hit.item.kind)}}); // keyboard Enter/Space
+// Quick-edit controls write through to the main ones, which videoValues() reads.
+function quickInput(e){
+ const t=e.target,hex=t.dataset&&t.dataset.hexFor;
+ if(hex){if(!/^#[0-9a-fA-F]{6}$/.test(t.value))return;$(hex).value=t.value}
+ const id=hex||t.id;if(!id||!id.startsWith('qa-'))return;
+ const src=$('va-'+id.slice(3));if(!src)return;
+ if(src.type==='checkbox')src.checked=$(id).checked;else src.value=$(id).value;
+ queueVideoPreview();
+}
+$('vp-quick').addEventListener('input',quickInput);
+$('vp-quick').addEventListener('change',quickInput);
+selectPart(null);
 $('vp-refresh').onclick=()=>{clearTimeout(previewTimer);renderVideoPreview()};
 $('va-reset').onclick=()=>{setVideoValues(videoDefaults);queueVideoPreview()};
 $('va-discard').onclick=()=>{setVideoValues(videoSaved);queueVideoPreview()};

@@ -1,6 +1,7 @@
 """Design settings validate before saving and drive the real ASS/card renderers."""
 import io
 import json
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -47,9 +48,9 @@ class AppearanceTests(unittest.TestCase):
         handler.rfile=io.BytesIO(body)
         before=dict(vs.APPEARANCE)
         with patch.object(handler,'_host_ok',return_value=True),patch.object(handler,'_send') as send, \
-             patch.object(webui.video_preview,'render_preview',return_value=b'png'):
+             patch.object(webui.video_preview,'render_preview_layout',return_value=(b'png',{'items':[]})):
             handler.do_POST()
-        send.assert_called_once_with(200,b'png','image/png')
+        send.assert_called_once_with(200,b'png','image/png',{'X-Preview-Layout':'{"items": []}'})
         self.assertEqual(vs.APPEARANCE,before)
 
 
@@ -135,3 +136,44 @@ class FullControlTests(unittest.TestCase):
         lines = vs.make_ass([], 1080, 1920, True, 'Sans', appearance=style, total=10).splitlines()
         track = next(l for l in lines if l.startswith('Dialogue: 3') and r'\p1' in l)
         self.assertIn(r'\1a&H80&', track)
+
+
+@unittest.skipUnless(shutil.which('ffmpeg'), 'needs ffmpeg')
+class PreviewLayoutTests(unittest.TestCase):
+    """The clickable preview: boxes are measured from the real render and carry the settings a drag changes."""
+    def layout(self, **data):
+        import video_preview
+        png, layout = video_preview.render_preview_layout(data)
+        self.assertTrue(png.startswith(b'\x89PNG'))
+        return {item['kind']: item for item in layout['items']}
+
+    def test_post_card_parts_sit_inside_the_card_and_drag_card_y(self):
+        items = self.layout(stage='title', video={'card_handle': '@me'})
+        x, y, w, h = items['card']['box']
+        for part in ('card_avatar', 'card_name', 'card_title', 'card_footer'):
+            px, py, pw, ph = items[part]['box']
+            self.assertTrue(x <= px and y <= py and px + pw <= x + w + 1e-3 and py + ph <= y + h + 1e-3, part)
+        self.assertEqual(items['card']['move']['y'][0], 'card_y')
+        self.assertGreater(items['card']['move']['y'][1], 1)   # the card's own height shrinks its travel
+
+    def test_caption_and_overlay_boxes_follow_their_settings(self):
+        items = self.layout(stage='captions', video={'caption_x': .3, 'caption_y': .7, 'watermark': '@me',
+                                                     'watermark_y': .2, 'progress_bar': True, 'progress_position': 'bottom'})
+        x, y, w, h = items['captions']['box']
+        self.assertAlmostEqual(x + w / 2, .3, delta=.03)
+        self.assertAlmostEqual(y + h / 2, .7, delta=.03)
+        self.assertEqual(items['captions']['move'], {'x': ['caption_x', 1], 'y': ['caption_y', 1]})
+        x, y, w, h = items['watermark']['box']
+        self.assertAlmostEqual(y + h / 2, .2, delta=.02)
+        self.assertAlmostEqual(sum(items['progress']['box'][1::2]), 1, places=3)   # flush with the bottom
+
+    def test_landscape_captions_drag_their_own_position_and_text_titles_are_found(self):
+        items = self.layout(stage='captions', format='horizontal')
+        self.assertEqual(items['captions']['move']['y'][0], 'caption_y_horizontal')
+        items = self.layout(stage='title', video={'card': 'text'})
+        self.assertIn('title_text', items)
+        self.assertNotIn('card', items)
+
+
+if __name__ == '__main__':
+    unittest.main()

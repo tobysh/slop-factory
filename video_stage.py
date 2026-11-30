@@ -624,8 +624,11 @@ def avatar_file():
                  if str(p) not in ("", ".") and p.is_file()), None)
 
 
-def make_card(title: str, W: int, name: str, out: Path, appearance=None):
-    """Draw the social-post style headline card as a transparent PNG. Returns the path, or None without pillow."""
+def make_card(title: str, W: int, name: str, out: Path, appearance=None, regions=None):
+    """Draw the social-post style headline card as a transparent PNG. Returns the path, or None without pillow.
+
+    `regions`, if given, is filled with the (x, y, w, h) box of each part in the PNG, for the clickable preview."""
+    regions = {} if regions is None else regions
     try:
         from PIL import Image, ImageDraw, ImageFilter, ImageFont
     except ImportError:
@@ -674,6 +677,7 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
                                                  radius, fill=(0, 0, 0, min(255, int(110 * style["card_shadow"]))))
         img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(max(1, int(14 * u * min(1.5, style["card_shadow"]))))))
     x0, y0 = sh_pad, sh_pad
+    regions["card"] = (x0, y0, cw, ch)
     panel = Image.new("RGBA", img.size, (0, 0, 0, 0))
     ImageDraw.Draw(panel).rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius,
                                             fill=video_appearance.rgba(style["card_background"], style["card_opacity"]))
@@ -685,6 +689,8 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
 
     # avatar: assets/avatar.png, or a coloured circle with the first letter of the name
     ax, ay = x0 + pad, y0 + pad
+    if av:
+        regions["card_avatar"] = (ax, ay, av, av)
     pic = avatar_file() if av else None
     if av:
         mask = Image.new("L", (av, av), 0)
@@ -707,10 +713,13 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     nx = ax + av + int(22 * u) if av else ax
     f_name = font(bold, int(38 * u * style["card_name_scale"]))
     d.text((nx, ay + int(6 * u)), name, font=f_name, fill=style["card_text"], anchor="lt")
+    name_w = d.textlength(name, font=f_name)
     if style["card_handle"]:
         f_handle = font(find_font(style["font"]), int(30 * u))
         hx0 = nx + d.textlength(name, font=f_name) + int(12 * u)
+        name_w += int(12 * u) + d.textlength(style["card_handle"], font=f_handle)
         d.text((hx0, ay + int(12 * u)), style["card_handle"], font=f_handle, fill=muted, anchor="lt")
+    regions["card_name"] = (nx, ay, min(int(name_w) + 1, x0 + cw - nx), int(f_name.size * 1.35))
 
     # award row (colour emoji font only renders at size 109, so draw large and shrink)
     emoji_font = find_font("Noto Color Emoji") if awards else None
@@ -724,11 +733,14 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
                 tile = tile.crop(tile.getbbox() or (0, 0, 136, 128)).resize((es, es), Image.LANCZOS)
                 img.alpha_composite(tile, (int(ex), ay + int(58 * u)))
                 ex += es + int(6 * u)
+            if ex > nx:
+                regions["card_awards"] = (nx, ay + int(58 * u), int(ex - nx), es)
         except Exception:
             pass
 
     # headline
     ty = y0 + pad + head_h
+    regions["card_title"] = (x0 + pad, ty, cw - 2 * pad, len(lines) * line_h)
     for i, line in enumerate(lines):
         lx = x0 + pad if style["card_align"] == "left" else x0 + (cw - d.textlength(line, font=f_title)) / 2
         d.text((lx, ty + i * line_h), line, font=f_title, fill=style["card_text"])
@@ -739,6 +751,7 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     # footer: heart, comment, share (no counts: they would be invented)
     grey, lw = muted, max(2, int(3 * u))
     fy = y0 + ch - foot_h // 2 - int(6 * u)
+    regions["card_footer"] = (x0 + pad, fy - foot_h // 2, cw - 2 * pad, foot_h)
     f_foot = font(bold, int(28 * u))
     hx, r = x0 + pad + int(18 * u), 17 * u
     heart = [(hx + r * (16 * math.sin(t) ** 3) / 16,

@@ -87,7 +87,10 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
 - Every on-screen graphic setting (footage look, title card, captions, watermark, progress bar, next-part
   text) is a key in `video_appearance.DEFAULTS`, validated there and edited on the web UI's Video design
   page (`DESIGN` schema in `ui/app.js`). A new key must default to the current look so saved designs render
-  unchanged, and the preview (`video_preview.py`) must use the same builders as the render.
+  unchanged, and the preview (`video_preview.py`) must use the same builders as the render. The preview is
+  clickable: `render_preview_layout()` measures each element's box from the real render (ASS layers drawn
+  alone on a key colour; `make_card(regions=...)` for card parts) and names the setting a drag changes. A new
+  on-screen element needs a box there and an entry in `PREVIEW_PARTS` in `ui/app.js`.
 - File names come only from `naming.py` (`ID-genre-title-slug`). Never build paths like
   `f"{sid:05d}.mp4"`: use `naming.stem()`, `find()` and `files_for()`, which also accept legacy bare-id names.
 - Videos render to `<stem>.part.mp4` and are renamed when finished. Never write

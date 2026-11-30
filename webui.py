@@ -751,7 +751,9 @@ class Handler(BaseHTTPRequestHandler):
                                    "message": "Ready: " + ", ".join(dict.fromkeys(assignments.values())) if not missing
                                    else "Models not installed. Run: " + "; ".join(f"ollama pull {selected}" for selected in missing)})
             if path == "/api/video/preview":
-                return self._send(200, video_preview.render_preview(d), "image/png")
+                png, layout = video_preview.render_preview_layout(d)
+                # where each element sits, for the clickable preview (JSON is ASCII-escaped, so header-safe)
+                return self._send(200, png, "image/png", {"X-Preview-Layout": json.dumps(layout)})
             if path == "/api/video/avatar":
                 ensure_not_running("Changing the avatar")
                 return self._json({"ok": True, "avatar": save_avatar(d.get("image"))})
