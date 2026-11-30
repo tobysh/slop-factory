@@ -498,19 +498,34 @@ def chunk_words(words, max_words, max_chars):
 
 
 def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", title_secs: float = 0.0,
-             speed: float = 1.0, appearance=None, end_limit=None) -> str:
+             speed: float = 1.0, appearance=None, end_limit=None, total=None) -> str:
+    """ASS captions, text title, watermark and progress bar. `total` is the video length (for the overlays)."""
     style = APPEARANCE if appearance is None else appearance
     font = style["font"] if font == "Noto Sans" else font
+    caption_font = style["caption_font"] or font
+    if total is None:
+        total = end_limit or max([e for _, _, e in words] + [title_secs, 1.0])
     size = int(W * 0.095) if vertical else int(H * 0.069)  # big, short-form style captions
     tsize = int(W * 0.055) if vertical else int(H * 0.055)
     size = max(12, round(size * style["caption_scale"]))
     tsize = max(12, round(tsize * style["card_font_scale"]))
-    color = video_appearance.ass_color(style["caption_color"])
+    karaoke = style["caption_highlight"] == "karaoke"
     base_color = video_appearance.ass_color(style["caption_base_color"])
+    # without karaoke there is no highlight sweep, so the words show in the base colour
+    color = video_appearance.ass_color(style["caption_color"]) if karaoke else base_color
     outline_color = video_appearance.ass_color(style["caption_outline_color"])
     title_color = video_appearance.ass_color(style["card_text"])
     title_bg = video_appearance.ass_color(style["card_background"])
     stroke = round(max(3, size // 14) * style["caption_outline"], 1)
+    shadow = round(2 * style["caption_shadow"], 1)
+    border_style = 1
+    if style["caption_box"]:   # BorderStyle 3: an opaque box in the outline colour behind each caption
+        border_style, stroke, shadow = 3, max(6, size // 6), 0
+        outline_color = video_appearance.ass_color(style["caption_box_color"], style["caption_box_opacity"])
+    bold = -1 if style["caption_bold"] else 0
+    mark_size = max(12, round((W * 0.034 if vertical else H * 0.032) * style["watermark_scale"]))
+    mark_color = video_appearance.ass_color("#FFFFFF", style["watermark_opacity"])
+    mark_outline = video_appearance.ass_color("#000000", style["watermark_opacity"] * 0.8)
     align, margin_v = (5, 0) if vertical else (2, int(H * 0.08))
     max_words, max_chars = (3, 18) if vertical else (6, 36)
     max_words = style["caption_words"] if vertical else min(12, style["caption_words"] * 2)
@@ -523,14 +538,17 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
         "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
         "MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Default,{font},{size},{color},{base_color},{outline_color},&H64000000,-1,0,0,0,100,100,0,0,1,"
-        f"{stroke},2,{align},60,60,{margin_v},1\n"
+        f"Style: Default,{caption_font},{size},{color},{base_color},{outline_color},&H64000000,{bold},0,0,0,100,100,"
+        f"{style['caption_spacing']},0,{border_style},{stroke},{shadow},{align},60,60,{margin_v},1\n"
+        f"Style: Mark,{font},{mark_size},{mark_color},{mark_color},{mark_outline},&H00000000,-1,0,0,0,100,100,0,0,1,"
+        f"{max(1, mark_size // 16)},0,5,20,20,0,1\n"
         # Title card: white on a translucent box, top centre, clear of the platforms' top bar
         f"Style: Title,{font},{tsize},{title_color},{title_color},{title_bg},{title_bg},-1,0,0,0,100,100,0,0,3,"
         f"{max(8, tsize // 4)},0,8,80,80,{int(H * (0.13 if vertical else 0.06))},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     clean = lambda w: re.sub(r"[{}\\]", "", w)
+    shown = (lambda w: clean(w).upper()) if style["caption_uppercase"] else clean
     chunks = chunk_words(words, max_words, max_chars)
     lines = []
     for i, ch in enumerate(chunks if style["captions"] else []):
@@ -547,7 +565,7 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
         for j, (w, s, e) in enumerate(ch):
             nxt = ch[j + 1][1] if j + 1 < len(ch) else end
             k = max(1, int(round((nxt - s) * 100)))
-            parts.append(f"{{\\k{k}}}{clean(w)}")
+            parts.append(f"{{\\k{k}}}{shown(w)}" if karaoke else shown(w))
         # A small scale overshoot makes each caption arrive gently; word highlighting
         # retains its existing timing. Fit the animation inside even short captions.
         duration_ms = max(1, int((end - start) * 1000))
@@ -569,6 +587,17 @@ def make_ass(words, W: int, H: int, vertical: bool, font: str, title: str = "", 
             tl[-1] += "..."
         wrapped = "\\N".join(tl)
         lines.append(f"Dialogue: 1,{ass_time(0)},{ass_time(title_secs)},Title,,0,0,0,,{{\\an5\\pos({W // 2},{round(H * style['card_y'])})\\fad(120,350)}}{wrapped}")
+    if style["watermark"]:
+        lines.append(f"Dialogue: 2,{ass_time(0)},{ass_time(total)},Mark,,0,0,0,,"
+                     f"{{\\an5\\pos({W // 2},{round(H * style['watermark_y'])})}}{clean(style['watermark'])}")
+    if style["progress_bar"]:
+        # A full-width bar revealed left to right by an animated clip: it fills exactly over the video.
+        bar_h = max(2, round(style["progress_height"] * W / 1080))
+        y = 0 if style["progress_position"] == "top" else H - bar_h
+        fill = "&H" + video_appearance.ass_color(style["progress_color"])[4:]   # \1c takes BBGGRR; alpha is set by \1a
+        lines.append(f"Dialogue: 4,{ass_time(0)},{ass_time(total)},Default,,0,0,0,,"
+                     f"{{\\an7\\pos(0,{y})\\bord0\\shad0\\1c{fill}&\\1a&H00&\\clip(0,{y},0,{y + bar_h})"
+                     f"\\t(0,{int(total * 1000)},\\clip(0,{y},{W},{y + bar_h}))\\p1}}m 0 0 l {W} 0 {W} {bar_h} 0 {bar_h}{{\\p0}}")
     return head + "\n".join(lines) + "\n"
 
 
@@ -582,6 +611,12 @@ def find_font(pattern: str):
         return None
 
 
+def avatar_file():
+    """The card avatar: $VIDEO_AVATAR, or assets/avatar.png (uploaded from the web UI), or assets/avatar.jpg."""
+    return next((p for p in (Path(os.environ.get("VIDEO_AVATAR", "")), ASSETS_DIR / "avatar.png", ASSETS_DIR / "avatar.jpg")
+                 if str(p) not in ("", ".") and p.is_file()), None)
+
+
 def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     """Draw the social-post style headline card as a transparent PNG. Returns the path, or None without pillow."""
     try:
@@ -590,7 +625,8 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
         return None
     style = APPEARANCE if appearance is None else appearance
     u = W / 1080  # every size below is for a 1080 px wide video
-    cw, pad = int(W * style["card_width"]), int(34 * u)
+    cw, pad = int(W * style["card_width"]), int(34 * u * style["card_padding"])
+    muted = video_appearance.rgba(style["card_muted"])
     heavy, bold = find_font(style["font"] + ":bold") or find_font("sans:bold"), find_font(style["font"] + ":bold")
 
     def font(path, size):
@@ -615,46 +651,59 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
         if len(lines) <= 7:
             break
     line_h = int(size * 1.2)
-    av = int(104 * u)
-    head_h = av + int(22 * u)
-    foot_h = int(64 * u)
+    av = int(104 * u) if style["card_avatar"] else 0
+    awards = style["card_awards"]
+    # the header holds the avatar, or the name (and award row) when the avatar is hidden
+    head_h = max(av, int((104 if awards else 50) * u)) + int(22 * u)
+    foot_h = int(64 * u) if style["card_footer"] else int(8 * u)
     ch = pad + head_h + len(lines) * line_h + int(14 * u) + foot_h
     sh_pad = int(30 * u)
     img = Image.new("RGBA", (cw + 2 * sh_pad, ch + 2 * sh_pad), (0, 0, 0, 0))
 
-    shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle((sh_pad, sh_pad + int(6 * u), sh_pad + cw, sh_pad + ch + int(6 * u)),
-                                             int(28 * u), fill=(0, 0, 0, 110))
-    img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(int(14 * u))))
-    d = ImageDraw.Draw(img)
+    radius = int(style["card_radius"] * u)
+    if style["card_shadow"] > 0:
+        shadow = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).rounded_rectangle((sh_pad, sh_pad + int(6 * u), sh_pad + cw, sh_pad + ch + int(6 * u)),
+                                                 radius, fill=(0, 0, 0, min(255, int(110 * style["card_shadow"]))))
+        img = Image.alpha_composite(img, shadow.filter(ImageFilter.GaussianBlur(max(1, int(14 * u * min(1.5, style["card_shadow"]))))))
     x0, y0 = sh_pad, sh_pad
-    d.rounded_rectangle((x0, y0, x0 + cw, y0 + ch), int(28 * u), fill=style["card_background"])
+    panel = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(panel).rounded_rectangle((x0, y0, x0 + cw, y0 + ch), radius,
+                                            fill=video_appearance.rgba(style["card_background"], style["card_opacity"]))
+    img = Image.alpha_composite(img, panel)
+    d = ImageDraw.Draw(img)
 
     # avatar: assets/avatar.png, or a coloured circle with the first letter of the name
     ax, ay = x0 + pad, y0 + pad
-    mask = Image.new("L", (av, av), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, av - 1, av - 1), fill=255)
-    pic = next((p for p in (Path(os.environ.get("VIDEO_AVATAR", "")), ASSETS_DIR / "avatar.png", ASSETS_DIR / "avatar.jpg")
-                if str(p) and p.is_file()), None)
-    if pic:
+    pic = avatar_file() if av else None
+    if av:
+        mask = Image.new("L", (av, av), 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, av - 1, av - 1), fill=255)
+    if not av:
+        pass   # avatar hidden: the name starts at the left padding
+    elif pic:
         a = Image.open(pic).convert("RGBA")
         side = min(a.size)
         a = a.crop(((a.width - side) // 2, (a.height - side) // 2, (a.width + side) // 2, (a.height + side) // 2))
         img.paste(a.resize((av, av), Image.LANCZOS), (ax, ay), mask)
     else:
-        disc = Image.new("RGBA", (av, av), (37, 99, 235, 255))
+        disc = Image.new("RGBA", (av, av), video_appearance.rgba(style["card_accent"]))
         dd = ImageDraw.Draw(disc)
         f_init = font(heavy, int(av * 0.5))
         dd.text((av / 2, av / 2), (name[:1] or "S").upper(), font=f_init, fill="white", anchor="mm")
         img.paste(disc, (ax, ay), mask)
 
     # name
-    nx = ax + av + int(22 * u)
+    nx = ax + av + int(22 * u) if av else ax
     f_name = font(bold, int(38 * u))
     d.text((nx, ay + int(6 * u)), name, font=f_name, fill=style["card_text"], anchor="lt")
+    if style["card_handle"]:
+        f_handle = font(find_font(style["font"]), int(30 * u))
+        hx0 = nx + d.textlength(name, font=f_name) + int(12 * u)
+        d.text((hx0, ay + int(12 * u)), style["card_handle"], font=f_handle, fill=muted, anchor="lt")
 
     # award row (colour emoji font only renders at size 109, so draw large and shrink)
-    emoji_font = find_font("Noto Color Emoji")
+    emoji_font = find_font("Noto Color Emoji") if awards else None
     if emoji_font:
         try:
             ef = ImageFont.truetype(emoji_font, 109)
@@ -671,10 +720,14 @@ def make_card(title: str, W: int, name: str, out: Path, appearance=None):
     # headline
     ty = y0 + pad + head_h
     for i, line in enumerate(lines):
-        d.text((x0 + pad, ty + i * line_h), line, font=f_title, fill=style["card_text"])
+        lx = x0 + pad if style["card_align"] == "left" else x0 + (cw - d.textlength(line, font=f_title)) / 2
+        d.text((lx, ty + i * line_h), line, font=f_title, fill=style["card_text"])
 
+    if not style["card_footer"]:
+        img.save(out)
+        return out
     # footer: heart, comment, share (no counts: they would be invented)
-    grey, lw = (110, 114, 125), max(2, int(3 * u))
+    grey, lw = muted, max(2, int(3 * u))
     fy = y0 + ch - foot_h // 2 - int(6 * u)
     f_foot = font(bold, int(28 * u))
     hx, r = x0 + pad + int(18 * u), 17 * u
@@ -891,7 +944,7 @@ def teaser_timing(words, callout_seconds):
 
 def teaser_ass(words, font, cutoff, total):
     text = make_ass([(w, a, min(b, cutoff)) for w, a, b in words if a < cutoff],
-                    1080, 1920, True, font, end_limit=cutoff)
+                    1080, 1920, True, font, end_limit=cutoff, total=total)
     start, end = ass_time(cutoff), ass_time(total)
     text += (f"Dialogue: 3,{start},{end},Title,,0,0,0,,"
              r"{\an5\pos(540,1180)\fs64}Full story linked below" + "\n")
@@ -956,7 +1009,8 @@ def split_ranges(words, start, end, part_seconds, title_seconds, overlap=10.0):
 def series_ass(words, W, H, args, title, title_seconds, total, next_part, speed, appearance=None):
     caption_end = total - 3.0 if next_part else total
     clipped = [(w, a, min(b, caption_end)) for w, a, b in words if a < caption_end]
-    text = make_ass(clipped, W, H, args.format == "vertical", args.font, title, title_seconds, speed, appearance=appearance, end_limit=caption_end)
+    text = make_ass(clipped, W, H, args.format == "vertical", args.font, title, title_seconds, speed, appearance=appearance,
+                    end_limit=caption_end, total=total)
     if next_part:
         style = APPEARANCE if appearance is None else appearance
         y = round(H * style["caption_y" if args.format == "vertical" else "caption_y_horizontal"])
@@ -1146,9 +1200,9 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
             if card is None:
                 print("  pillow is not installed (pip install pillow): using the text card instead")
         text_card = card_end if (args.card != "off" and card is None) else 0.0
-        (work / "subs.ass").write_text(make_ass(words, W, H, args.format == "vertical", args.font, title, text_card, speed),
-                                       encoding="utf-8")
         total = dur + TAIL_SECONDS
+        (work / "subs.ass").write_text(make_ass(words, W, H, args.format == "vertical", args.font, title, text_card, speed,
+                                                total=total), encoding="utf-8")
         if long_vertical and total > SHORTS_MAX:
             print(f"  [warn] {total:.0f}s vertical video is over {SHORTS_MAX:.0f}s: it will NOT count as a YouTube "
                   f"Short or an Instagram Reel (shorts_eligible=false).")

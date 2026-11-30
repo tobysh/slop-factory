@@ -51,3 +51,59 @@ class AppearanceTests(unittest.TestCase):
             handler.do_POST()
         send.assert_called_once_with(200,b'png','image/png')
         self.assertEqual(vs.APPEARANCE,before)
+
+
+class ExtendedDesignTests(unittest.TestCase):
+    def test_old_saved_designs_still_validate_and_get_new_defaults(self):
+        old = {k: v for k, v in va.DEFAULTS.items() if not k.startswith(('watermark', 'progress', 'caption_box'))}
+        style = va.validate({}, old)
+        self.assertFalse(style['progress_bar'])
+        self.assertEqual(style['watermark'], '')
+
+    def test_new_fields_are_validated(self):
+        for value in ({'card_radius': 2.5}, {'card_align': 'right'}, {'caption_highlight': 'glow'},
+                      {'watermark': 'x' * 41}, {'watermark': 'two\nlines'}, {'caption_font': 'Bad{font}'},
+                      {'progress_color': 'yellow'}, {'caption_box_opacity': 2}):
+            with self.assertRaises(ValueError, msg=str(value)):
+                va.validate(value)
+
+    def test_caption_options_reach_the_ass_styles(self):
+        style = va.validate({'caption_box': True, 'caption_box_color': '#102030', 'caption_box_opacity': 1,
+                             'caption_uppercase': True, 'caption_highlight': 'off', 'caption_bold': False,
+                             'caption_font': 'DejaVu Sans'})
+        text = vs.make_ass([('hello', 0, 1)], 1080, 1920, True, 'Noto Sans', appearance=style)
+        default = next(l for l in text.splitlines() if l.startswith('Style: Default'))
+        self.assertIn('DejaVu Sans', default)
+        self.assertIn('&H00302010', default)        # box colour as the outline, fully opaque
+        self.assertEqual(default.split(',')[7], '0')  # not bold
+        self.assertEqual(default.split(',')[15], '3')  # BorderStyle 3: opaque box
+        self.assertIn('HELLO', text)
+        self.assertNotIn(r'\k', text)
+
+    def test_watermark_and_progress_bar_span_the_video(self):
+        style = va.validate({'watermark': '@night{shift}', 'progress_bar': True, 'progress_position': 'bottom',
+                             'progress_height': 10, 'progress_color': '#FF0000'})
+        text = vs.make_ass([('hi', 0, 1)], 1080, 1920, True, 'Sans', appearance=style, total=62.5)
+        mark = next(l for l in text.splitlines() if ',Mark,' in l)
+        self.assertIn('0:01:02.50', mark)
+        self.assertIn('@nightshift', mark)               # ASS override characters are stripped
+        bar = next(l for l in text.splitlines() if r'\clip' in l)
+        self.assertIn(r'\clip(0,1910,0,1920)', bar)
+        self.assertIn(r'\t(0,62500,\clip(0,1910,1080,1920))', bar)
+        self.assertIn(r'\1c&H0000FF&', bar)
+
+    def test_card_options_render(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest('Pillow is not installed')
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            style = va.validate({'card_avatar': False, 'card_awards': False, 'card_footer': False,
+                                 'card_handle': '@me', 'card_align': 'center', 'card_opacity': .5, 'card_shadow': 0})
+            plain = vs.make_card('A title that wraps onto a couple of lines', 1080, 'Name', Path(tmp) / 'a.png', appearance=style)
+            full = vs.make_card('A title that wraps onto a couple of lines', 1080, 'Name', Path(tmp) / 'b.png',
+                                appearance=va.validate({}))
+            from PIL import Image
+            self.assertLess(Image.open(plain).height, Image.open(full).height)   # no footer or avatar row

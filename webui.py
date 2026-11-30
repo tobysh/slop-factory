@@ -424,6 +424,7 @@ def settings():
         "video": dict(vs.APPEARANCE),
         "video_defaults": dict(video_appearance.DEFAULTS),
         "footage_choices": [p.name for p in vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT) if not p.is_symlink()],
+        "avatar": avatar_info(),
         "local_voices": dict(vs.local_tts.VOICES),
         "kokoro_ready": vs.local_tts.ready(),
         "pass_mean": se.PASS_MEAN,
@@ -444,6 +445,44 @@ def settings():
         "has_ffmpeg": bool(shutil.which("ffmpeg")),
         "footage_files": len(vs.list_files(vs.FOOTAGE_DIR, vs.VIDEO_EXT)),
     }
+
+
+AVATAR_MAX_BYTES = 4_000_000
+
+
+def avatar_info():
+    path = vs.avatar_file()
+    return {"exists": path is not None, "name": path.name if path else None,
+            "uploaded": path is not None and path == vs.ASSETS_DIR / "avatar.png"}
+
+
+def save_avatar(data_url):
+    """Store an uploaded image as assets/avatar.png: decoded, checked by Pillow, cropped square and resized."""
+    import base64
+    if not isinstance(data_url, str) or not data_url.startswith("data:image/"):
+        raise ValueError("Choose a PNG, JPEG or WebP image.")
+    try:
+        raw = base64.b64decode(data_url.split(",", 1)[1], validate=True)
+    except (IndexError, ValueError):
+        raise ValueError("The image could not be read. Choose the file again.") from None
+    if len(raw) > AVATAR_MAX_BYTES:
+        raise ValueError("The image is over 4 MB. Choose a smaller one.")
+    try:
+        from PIL import Image
+    except ImportError:
+        raise ValueError("Install Pillow to use an avatar: .venv/bin/pip install pillow") from None
+    try:
+        img = Image.open(io.BytesIO(raw))
+        if img.format not in ("PNG", "JPEG", "WEBP"):
+            raise ValueError()
+        img = img.convert("RGBA")
+    except Exception:
+        raise ValueError("That file is not a PNG, JPEG or WebP image.") from None
+    side = min(img.size)
+    img = img.crop(((img.width - side) // 2, (img.height - side) // 2, (img.width + side) // 2, (img.height + side) // 2))
+    vs.ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    img.resize((512, 512), Image.LANCZOS).save(vs.ASSETS_DIR / "avatar.png")
+    return avatar_info()
 
 
 def ensure_idle():
@@ -634,6 +673,11 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("log"):
                     body["log"] = LOG.tail()
                 return self._json(body)
+            if u.path == "/api/video/avatar":
+                path = vs.avatar_file()
+                if not path:
+                    return self._send(404, "Not found", "text/plain")
+                return self._file(path, "image/png" if path.suffix.lower() == ".png" else "image/jpeg")
             if u.path == "/api/uploads":
                 return self._json(list_uploads())
             if u.path == "/api/admin/inventory":
@@ -708,6 +752,13 @@ class Handler(BaseHTTPRequestHandler):
                                    else "Models not installed. Run: " + "; ".join(f"ollama pull {selected}" for selected in missing)})
             if path == "/api/video/preview":
                 return self._send(200, video_preview.render_preview(d), "image/png")
+            if path == "/api/video/avatar":
+                ensure_not_running("Changing the avatar")
+                return self._json({"ok": True, "avatar": save_avatar(d.get("image"))})
+            if path == "/api/video/avatar/delete":
+                ensure_not_running("Changing the avatar")
+                (vs.ASSETS_DIR / "avatar.png").unlink(missing_ok=True)
+                return self._json({"ok": True, "avatar": avatar_info()})
             if path == "/api/narration/preview":
                 options = vs.narration_options(d.get("narration", {}))
                 text = str(d.get("text") or "").strip()

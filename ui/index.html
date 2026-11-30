@@ -151,39 +151,18 @@
  <header class="page-head"><div><h1>Video design</h1><p>Edit the title card and captions. The preview uses the same renderer as your videos.</p></div></header>
  <div class="video-editor">
   <div id="appearance-controls" class="stack">
+   <div class="card"><div class="card-head"><div><h2>Start from a look</h2><p class="sub">Applies a set of styles on top of your design. Nothing is saved until you save.</p></div></div>
+    <div class="chips" id="design-presets" role="group" aria-label="Design presets"></div></div>
    <div class="card"><div class="card-head"><h2>Preview scene</h2></div><div class="form-grid two">
     <div class="field"><label for="vp-format">Frame</label><select id="vp-format"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
     <div class="field"><label for="vp-stage">Show</label><select id="vp-stage"><option value="title">Opening title</option><option value="captions">Story captions</option><option value="next_part">Next-part ending</option></select></div>
     <div class="field full"><label for="vp-title">Sample title</label><textarea id="vp-title" rows="2" maxlength="300">My landlord charged rent for my houseplant.</textarea></div>
     <div class="field full"><label for="vp-caption">Sample caption</label><input id="vp-caption" maxlength="200" value="It was printed on a cushion."></div>
-    <div class="field"><label for="vp-footage">Preview footage</label><select id="vp-footage"><option value="">Plain background</option></select></div>
+    <div class="field"><label for="vp-footage">Preview footage</label><select id="vp-footage"><option value="">Plain background</option></select><span class="hint">Defaults to one of your footage clips.</span></div>
     <div class="field"><label for="vp-frame">Footage time (seconds)</label><input id="vp-frame" type="number" min="0" max="3600" value="1"></div></div>
     <div class="actions"><button class="btn secondary sm" id="vp-use-story">Use the open library story</button><span class="hint">Rendered videos use each story’s own title and narration.</span></div>
    </div>
-   <div class="card"><div class="card-head"><h2>Title card</h2></div><div class="form-grid two">
-    <div class="field"><label for="va-card">Layout</label><select id="va-card"><option value="post">Social post</option><option value="text">Text panel</option><option value="off">No title card</option></select></div>
-    <div class="field"><label for="va-card_name">Channel name</label><input id="va-card_name" maxlength="40"></div>
-    <div class="field"><label for="va-card_background">Card colour</label><input id="va-card_background" type="color"></div>
-    <div class="field"><label for="va-card_text">Text colour</label><input id="va-card_text" type="color"></div>
-    <div class="field full"><label for="va-card_width">Card width <output data-value="card_width"></output></label><input id="va-card_width" type="range" min="0.5" max="0.95" step="0.01"></div>
-    <div class="field full"><label for="va-card_y">Card position, top to bottom <output data-value="card_y"></output></label><input id="va-card_y" type="range" min="0.15" max="0.85" step="0.01"></div>
-    <div class="field full"><label for="va-card_font_scale">Title size <output data-value="card_font_scale"></output></label><input id="va-card_font_scale" type="range" min="0.6" max="1.5" step="0.05"></div>
-    <div class="field"><label for="va-title_secs">Title hold when not read aloud (s)</label><input id="va-title_secs" type="number" min="0" max="15" step="0.5"></div>
-    <div class="field"><label class="check"><input id="va-read_title" type="checkbox"> Read the title aloud</label></div></div>
-   </div>
-   <div class="card"><div class="card-head"><h2>Captions</h2></div><div class="form-grid two">
-    <div class="field"><label class="check"><input id="va-captions" type="checkbox"> Show story captions</label></div>
-    <div class="field"><label class="check"><input id="va-caption_animation" type="checkbox"> Pop animation</label></div>
-    <div class="field full"><label for="va-font">Font family</label><input id="va-font" list="video-fonts" maxlength="60"><datalist id="video-fonts"><option value="Noto Sans"><option value="DejaVu Sans"><option value="Liberation Sans"><option value="sans"></datalist></div>
-    <div class="field"><label for="va-caption_color">Spoken-word highlight</label><input id="va-caption_color" type="color"></div>
-    <div class="field"><label for="va-caption_base_color">Unspoken words</label><input id="va-caption_base_color" type="color"></div>
-    <div class="field"><label for="va-caption_outline_color">Outline</label><input id="va-caption_outline_color" type="color"></div>
-    <div class="field"><label for="va-caption_words">Words per caption (doubled for landscape)</label><input id="va-caption_words" type="number" min="1" max="8" step="1"></div>
-    <div class="field full"><label for="va-caption_scale">Caption size <output data-value="caption_scale"></output></label><input id="va-caption_scale" type="range" min="0.5" max="1.5" step="0.05"></div>
-    <div class="field full"><label for="va-caption_outline">Outline thickness <output data-value="caption_outline"></output></label><input id="va-caption_outline" type="range" min="0" max="3" step="0.1"></div>
-    <div class="field full"><label for="va-caption_y">Vertical caption position <output data-value="caption_y"></output></label><input id="va-caption_y" type="range" min="0.1" max="0.9" step="0.01"></div>
-    <div class="field full"><label for="va-caption_y_horizontal">Landscape caption position <output data-value="caption_y_horizontal"></output></label><input id="va-caption_y_horizontal" type="range" min="0.1" max="0.9" step="0.01"></div></div>
-   </div>
+   <div id="design-groups" class="stack"></div>
   </div>
   <aside class="preview-panel">
    <div class="card">

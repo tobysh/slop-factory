@@ -519,15 +519,127 @@ $('up-bulk').onclick=e=>{const b=e.target.closest('[data-bulk]');if(b)setUploads
 $('up-run').onclick=()=>busy($('up-run'),async()=>{try{await api('/api/uploads/run',{});toast('Uploading. Progress is in the sidebar.','ok');pollJob()}catch(e){fail(e)}});
 
 /* ================================================================ video design */
-let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0;
+// One schema drives the controls: `when` hides fields that do not apply to the current choices.
+const post=v=>v.card==='post',cardOn=v=>v.card!=='off',boxOff=v=>!v.caption_box;
+const DESIGN=[
+ {title:'Title card',fields:[
+  {k:'card',label:'Layout',type:'select',options:[['post','Social post'],['text','Text panel'],['off','No title card']]},
+  {k:'font',label:'Font',type:'font'},
+  {k:'card_name',label:'Channel name',type:'text',max:40,when:post},
+  {k:'card_handle',label:'Handle',type:'text',max:30,placeholder:'@yourchannel',when:post},
+  {k:'_avatar',type:'avatar',when:v=>post(v)&&v.card_avatar,full:true},
+  {sub:'Show',when:post},
+  {k:'card_avatar',label:'Avatar',type:'check',when:post},
+  {k:'card_awards',label:'Award row',type:'check',when:post},
+  {k:'card_footer',label:'Like, comment and share row',type:'check',when:post},
+  {k:'card_align',label:'Title alignment',type:'select',options:[['left','Left'],['center','Centred']],when:post},
+  {sub:'Colours',when:cardOn},
+  {k:'card_background',label:'Card',type:'color',when:cardOn},
+  {k:'card_text',label:'Title text',type:'color',when:cardOn},
+  {k:'card_muted',label:'Handle and icons',type:'color',when:post},
+  {k:'card_accent',label:'Avatar circle (no image)',type:'color',when:v=>post(v)&&v.card_avatar},
+  {k:'card_opacity',label:'Card opacity',type:'range',min:.4,max:1,step:.05,fmt:'pct',when:post},
+  {sub:'Shape and position',when:cardOn},
+  {k:'card_width',label:'Card width',type:'range',min:.5,max:.95,step:.01,fmt:'pct',when:post},
+  {k:'card_y',label:'Position, top to bottom',type:'range',min:.15,max:.85,step:.01,fmt:'pct',when:cardOn},
+  {k:'card_font_scale',label:'Title size',type:'range',min:.6,max:1.5,step:.05,fmt:'x',when:cardOn},
+  {k:'card_padding',label:'Padding',type:'range',min:.6,max:1.8,step:.05,fmt:'x',when:post},
+  {k:'card_radius',label:'Corner radius',type:'range',min:0,max:60,step:1,fmt:'px',when:post},
+  {k:'card_shadow',label:'Shadow',type:'range',min:0,max:2,step:.1,fmt:'x',when:post},
+  {sub:'Timing'},
+  {k:'read_title',label:'Read the title aloud',type:'check'},
+  {k:'title_secs',label:'Hold when not read aloud (s)',type:'number',min:0,max:15,step:.5},
+ ]},
+ {title:'Captions',fields:[
+  {k:'captions',label:'Show story captions',type:'check'},
+  {k:'caption_animation',label:'Pop animation',type:'check',when:v=>v.captions},
+  {k:'caption_highlight',label:'Highlight',type:'select',options:[['karaoke','Each word as it is spoken'],['off','No highlight']],when:v=>v.captions},
+  {k:'caption_font',label:'Caption font',type:'font',placeholder:'Same as title',when:v=>v.captions},
+  {k:'caption_bold',label:'Bold',type:'check',when:v=>v.captions},
+  {k:'caption_uppercase',label:'All capitals',type:'check',when:v=>v.captions},
+  {sub:'Colours',when:v=>v.captions},
+  {k:'caption_color',label:'Spoken-word highlight',type:'color',when:v=>v.captions&&v.caption_highlight==='karaoke'},
+  {k:'caption_base_color',label:'Text',type:'color',when:v=>v.captions},
+  {k:'caption_outline_color',label:'Outline',type:'color',when:v=>v.captions&&boxOff(v)},
+  {k:'caption_outline',label:'Outline thickness',type:'range',min:0,max:3,step:.1,fmt:'x',when:v=>v.captions&&boxOff(v)},
+  {k:'caption_shadow',label:'Shadow',type:'range',min:0,max:3,step:.1,fmt:'x',when:v=>v.captions&&boxOff(v)},
+  {k:'caption_box',label:'Background box',type:'check',when:v=>v.captions},
+  {k:'caption_box_color',label:'Box colour',type:'color',when:v=>v.captions&&v.caption_box},
+  {k:'caption_box_opacity',label:'Box opacity',type:'range',min:0,max:1,step:.05,fmt:'pct',when:v=>v.captions&&v.caption_box},
+  {sub:'Size and layout',when:v=>v.captions},
+  {k:'caption_scale',label:'Size',type:'range',min:.5,max:1.5,step:.05,fmt:'x',when:v=>v.captions},
+  {k:'caption_spacing',label:'Letter spacing',type:'range',min:0,max:10,step:1,fmt:'px',when:v=>v.captions},
+  {k:'caption_words',label:'Words per caption (doubled for landscape)',type:'number',min:1,max:8,step:1,when:v=>v.captions},
+  {k:'caption_y',label:'Position in vertical videos',type:'range',min:.1,max:.9,step:.01,fmt:'pct',when:v=>v.captions},
+  {k:'caption_y_horizontal',label:'Position in landscape videos',type:'range',min:.1,max:.9,step:.01,fmt:'pct',when:v=>v.captions},
+ ]},
+ {title:'Overlays',fields:[
+  {k:'watermark',label:'Watermark',type:'text',max:40,placeholder:'@yourchannel',hint:'Shown for the whole video. Leave blank for none.',full:true},
+  {k:'watermark_y',label:'Watermark position, top to bottom',type:'range',min:.03,max:.97,step:.01,fmt:'pct',when:v=>!!v.watermark,hint:'Shorts, Reels and TikTok cover roughly the top 12% and bottom 22% with their own buttons and text.'},
+  {k:'watermark_opacity',label:'Watermark opacity',type:'range',min:.1,max:1,step:.05,fmt:'pct',when:v=>!!v.watermark},
+  {k:'watermark_scale',label:'Watermark size',type:'range',min:.5,max:2,step:.05,fmt:'x',when:v=>!!v.watermark},
+  {k:'progress_bar',label:'Progress bar',type:'check',hint:'A thin bar that fills as the video plays.',full:true},
+  {k:'progress_color',label:'Bar colour',type:'color',when:v=>v.progress_bar},
+  {k:'progress_position',label:'Bar position',type:'select',options:[['top','Top'],['bottom','Bottom (YouTube draws its own bar here)']],when:v=>v.progress_bar},
+  {k:'progress_height',label:'Bar thickness',type:'range',min:2,max:24,step:1,fmt:'px',when:v=>v.progress_bar},
+ ]}];
+const DESIGN_PRESETS={
+ 'Bold yellow':{caption_uppercase:true,caption_bold:true,caption_highlight:'karaoke',caption_color:'#FFE500',caption_base_color:'#FFFFFF',caption_box:false,caption_scale:1.15,caption_outline:1.4,caption_shadow:1.5,caption_words:2},
+ 'Boxed':{caption_box:true,caption_box_color:'#000000',caption_box_opacity:.65,caption_highlight:'karaoke',caption_color:'#FFE500',caption_base_color:'#FFFFFF',caption_uppercase:false},
+ 'Minimal':{caption_highlight:'off',caption_animation:false,caption_bold:false,caption_box:false,caption_outline:.6,caption_shadow:.5,card_awards:false,card_footer:false,card_radius:16,card_shadow:.5},
+ 'Dark card':{card_background:'#16181C',card_text:'#F2F3F5',card_muted:'#9AA0AA',card_accent:'#7C6CF2',card_opacity:.94},
+ 'Creator kit':{watermark:'@yourchannel',watermark_opacity:.5,progress_bar:true,progress_color:'#FFE500',progress_height:8},
+};
+let videoLoaded=false,videoDefaults={},videoKeys=[],videoSaved={},videoPreviewUrl=null,previewTimer=null,previewBusy=false,previewDirty=false,previewRevision=0,avatarState={};
+const fmtValue=(f,v)=>f==='pct'?Math.round(v*100)+'%':f==='x'?v.toFixed(2)+'×':f==='px'?v+' px':String(v);
+function designField(f){
+ if(f.sub)return h('div',{class:'design-sub',text:f.sub,dataset:{when:DESIGN_WHEN.push(f.when)-1}});
+ const id='va-'+f.k,full=f.full||f.type==='range';
+ let control;
+ if(f.type==='avatar')control=h('div',{class:'avatar-row',id:'avatar-row'});
+ else if(f.type==='check')control=h('label',{class:'check'},h('input',{type:'checkbox',id}),f.label);
+ else if(f.type==='select')control=h('select',{id},...f.options.map(([v,l])=>new Option(l,v)));
+ else if(f.type==='color'){const pick=h('input',{type:'color',id,'aria-label':f.label});const hex=h('input',{type:'text',maxlength:7,'aria-label':f.label+' hex',dataset:{hexFor:id}});control=h('div',{class:'color-field'},pick,hex)}
+ else if(f.type==='range')control=h('input',{type:'range',id,min:f.min,max:f.max,step:f.step});
+ else if(f.type==='number')control=h('input',{type:'number',id,min:f.min,max:f.max,step:f.step});
+ else control=h('input',{type:'text',id,maxlength:f.max||60,placeholder:f.placeholder||'',list:f.type==='font'?'video-fonts':null});
+ const label=f.type==='check'||f.type==='avatar'?null:h('label',{for:id},f.label,f.type==='range'?h('output',{dataset:{value:f.k,fmt:f.fmt}}):null);
+ return h('div',{class:'field'+(full?' full':'')+(f.type==='check'?' check-field':''),dataset:{when:DESIGN_WHEN.push(f.when)-1}},label,control,f.hint?h('span',{class:'hint',text:f.hint}):null);
+}
+const DESIGN_WHEN=[];
+$('design-groups').replaceChildren(
+ ...DESIGN.map(g=>h('div',{class:'card'},h('div',{class:'card-head'},h('h2',{text:g.title})),h('div',{class:'design-grid'},...g.fields.map(designField)))),
+ h('datalist',{id:'video-fonts'},...['Noto Sans','Noto Serif','DejaVu Sans','Liberation Sans','Liberation Serif','sans','serif'].map(f=>h('option',{value:f}))));
+$('design-presets').replaceChildren(...Object.keys(DESIGN_PRESETS).map(name=>h('button',{type:'button',text:name,onclick:()=>{setVideoValues({...videoValues(),...DESIGN_PRESETS[name]});queueVideoPreview();toast(`Applied “${name}”. Save the design to keep it.`,'info',2500)}})));
 function videoValues(){const v={};for(const key of videoKeys){const el=$('va-'+key);if(!el)continue;v[key]=el.type==='checkbox'?el.checked:['range','number'].includes(el.type)?Number(el.value):el.value}return v}
 function setVideoValues(value){for(const [key,v] of Object.entries(value)){const el=$('va-'+key);if(el){if(el.type==='checkbox')el.checked=v;else el.value=v}}videoLabels()}
-function videoLabels(){document.querySelectorAll('[data-value]').forEach(el=>{const key=el.dataset.value,v=Number($('va-'+key).value);el.textContent=key.includes('scale')||key==='caption_outline'?v.toFixed(2)+'×':Math.round(v*100)+'%'})}
+function videoLabels(){
+ const v=videoValues();
+ document.querySelectorAll('#design-groups output[data-value]').forEach(el=>{el.textContent=fmtValue(el.dataset.fmt,v[el.dataset.value])});
+ document.querySelectorAll('#design-groups [data-hex-for]').forEach(el=>{if(document.activeElement!==el)el.value=$(el.dataset.hexFor).value.toUpperCase()});
+ document.querySelectorAll('#design-groups [data-when]').forEach(el=>{const w=DESIGN_WHEN[+el.dataset.when];el.classList.toggle('hidden',!!w&&!w(v))});
+}
 function videoDirty(){$('va-bar').classList.toggle('hidden',JSON.stringify(videoValues())===JSON.stringify(videoSaved))}
+function renderAvatar(){
+ const row=$('avatar-row');if(!row)return;
+ const img=avatarState.exists?h('img',{src:'/api/video/avatar?t='+Date.now(),alt:'Current avatar'}):h('div',{class:'avatar-empty',text:'None'});
+ const input=h('input',{type:'file',accept:'image/png,image/jpeg,image/webp',class:'hidden',onchange:async e=>{
+  const f=e.target.files[0];if(!f)return;if(f.size>4e6){toast('The image is over 4 MB. Choose a smaller one.','warn');return}
+  const data=await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(f)});
+  try{avatarState=(await api('/api/video/avatar',{image:data})).avatar;renderAvatar();queueVideoPreview();toast('Avatar saved. It is used by the next render.','ok')}catch(err){fail(err)}}});
+ const upload=h('button',{type:'button',class:'btn secondary sm',text:avatarState.exists?'Replace image':'Upload image',onclick:()=>input.click()});
+ const remove=avatarState.uploaded?h('button',{type:'button',class:'btn ghost sm',text:'Remove',onclick:async()=>{try{avatarState=(await api('/api/video/avatar/delete',{})).avatar;renderAvatar();queueVideoPreview()}catch(err){fail(err)}}}):null;
+ row.replaceChildren(img,h('div',{},h('div',{class:'actions',style:'margin:0'},upload,remove,input),h('span',{class:'hint',text:avatarState.exists?(avatarState.uploaded?'Square-cropped to 512 px.':`Using ${avatarState.name} from the assets folder.`):'Without an image, the first letter of the channel name is shown.'})));
+}
 async function loadVideo(){
  if(videoLoaded)return;
- try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);setVideoValues(s.video);videoSaved=videoValues();
-  for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));videoLoaded=true;queueVideoPreview()}
+ try{const s=(await api('/api/status')).settings;videoDefaults=s.video_defaults;videoKeys=Object.keys(s.video_defaults);avatarState=s.avatar||{};
+  setVideoValues(s.video);videoSaved=videoValues();renderAvatar();
+  for(const name of s.footage_choices)$('vp-footage').add(new Option(name,name));
+  // Preview on real footage by default: the remembered clip, or the first one.
+  const remembered=localStorage.getItem('previewFootage');
+  if(s.footage_choices.length){$('vp-footage').value=s.footage_choices.includes(remembered)?remembered:s.footage_choices[0];$('vp-frame').value=localStorage.getItem('previewFrame')||5}
+  videoLoaded=true;videoDirty();queueVideoPreview()}
  catch(e){$('vp-message').textContent=e.message}
 }
 function queueVideoPreview(){videoLabels();videoDirty();previewRevision++;clearTimeout(previewTimer);previewTimer=setTimeout(renderVideoPreview,450)}
@@ -543,8 +655,16 @@ async function renderVideoPreview(){
  }catch(e){$('vp-message').textContent=e.message}
  finally{previewBusy=false;if(previewDirty)renderVideoPreview()}
 }
-$('appearance-controls').addEventListener('input',e=>{if(/^v[ap]-/.test(e.target.id))queueVideoPreview()});
-$('appearance-controls').addEventListener('change',e=>{if(e.target.tagName==='SELECT'||e.target.type==='checkbox')queueVideoPreview()});
+$('appearance-controls').addEventListener('input',e=>{
+ const hex=e.target.dataset&&e.target.dataset.hexFor;
+ if(hex){if(/^#[0-9a-fA-F]{6}$/.test(e.target.value)){$(hex).value=e.target.value;queueVideoPreview()}return}
+ if(/^v[ap]-/.test(e.target.id))queueVideoPreview();
+});
+$('appearance-controls').addEventListener('change',e=>{
+ if(e.target.id==='vp-footage')localStorage.setItem('previewFootage',e.target.value);
+ if(e.target.id==='vp-frame')localStorage.setItem('previewFrame',e.target.value);
+ if(e.target.tagName==='SELECT'||e.target.type==='checkbox')queueVideoPreview();
+});
 $('vp-refresh').onclick=()=>{clearTimeout(previewTimer);renderVideoPreview()};
 $('va-reset').onclick=()=>{setVideoValues(videoDefaults);queueVideoPreview()};
 $('va-discard').onclick=()=>{setVideoValues(videoSaved);queueVideoPreview()};

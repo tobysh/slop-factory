@@ -52,8 +52,9 @@ def render_preview(data):
             ass = vs.series_ass([], W, H, type('Options', (), {'format': fmt, 'font': style['font']})(),
                                 '', 0, 3, 2, 1, appearance=style)
         else:
+            # A short total shows the progress bar about a third full on the preview frame (t = 0.5 s).
             ass = vs.make_ass(words, W, H, fmt == 'vertical', style['font'], text_title, 10,
-                              appearance=style)
+                              appearance=style, total=1.5)
         (work / 'preview.ass').write_text(ass, encoding='utf-8')
         cmd = ['ffmpeg', '-y', '-hide_banner', '-loglevel', 'error']
         if footage:

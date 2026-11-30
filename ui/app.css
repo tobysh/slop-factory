@@ -365,3 +365,15 @@ dialog::backdrop{background:rgba(5,6,8,.6);backdrop-filter:blur(2px)}
  .ev{grid-template-columns:54px minmax(0,1fr)}.ev .badge{grid-column:2;grid-row:1}.ev .c{grid-column:1/-1}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+/* ---------- video design controls ---------- */
+.design-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;align-items:start}
+.design-grid .full{grid-column:1/-1}
+.design-grid .field.check-field{justify-content:center;min-height:36px}
+.color-field{display:grid;grid-template-columns:44px minmax(0,1fr);gap:8px;align-items:center}
+.color-field input[type=color]{width:44px;padding:2px}
+.color-field input[type=text]{font-family:var(--mono);text-transform:uppercase}
+.avatar-row{display:flex;align-items:center;gap:12px}
+.avatar-row img,.avatar-row .avatar-empty{width:52px;height:52px;border-radius:50%;object-fit:cover;background:var(--surface-3);flex:none;display:grid;place-items:center;color:var(--text-3);font-size:12px}
+.design-sub{grid-column:1/-1;font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--text-3);margin:6px 0 -4px;padding-top:10px;border-top:1px solid var(--line)}
+@media (max-width:860px){.design-grid{grid-template-columns:minmax(0,1fr)}}
