@@ -262,15 +262,16 @@ HEADLINES = {
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
 # Kept short: the headline is read aloud first and eats into the three-minute budget.
-DEFAULT_HEADLINE = ("an open question to a story forum, 10-20 words, Title Case, ending in a question mark, that the "
-                    "story answers in the first person. Ask for the most shocking, specific experience (a number, a "
-                    "place, an exact situation), so the question itself is a bold hook and teases the payoff without "
-                    "giving it away. Never vague, and the story must really deliver what the question asks "
-                    "(e.g. 'What Is The Pettiest Revenge You Ever Pulled On A Boss Who Took Credit For Your Work?' "
-                    "or 'Who Else Has Been Blackmailed At A Wedding And Turned It Around?')")
-HEADLINES["aita"] = ("a question to the forum, 10-20 words, Title Case, ending in a question mark, asking whether "
-                     "the narrator was wrong, with the outrageous specific fact first and without spelling out the acronym "
-                     "(e.g. 'Was I Wrong To Tell My Sister Her Bridesmaids Could Not Wear White?')")
+DEFAULT_HEADLINE = ("a broad, open question to a story forum, 8-14 words, Title Case, ending in a question mark, that "
+                    "anyone could answer with their own story. Name only the kind of person or situation (a landlord, "
+                    "a coworker, a wedding) and never the plot: no objects, places, numbers or sequence of events from "
+                    "the story, and no 'and' joining two ideas. The story itself supplies the specifics, so the question "
+                    "must stay general enough to fit it without giving anything away "
+                    "(e.g. 'What Is The Pettiest Revenge You Ever Pulled On A Boss?' or "
+                    "'Who Else Has Gotten Revenge On A Landlord?')")
+HEADLINES["aita"] = ("a short question to the forum, 8-14 words, Title Case, ending in a question mark, asking whether "
+                     "the narrator was wrong, naming one situation and no more, without spelling out the acronym "
+                     "(e.g. 'Was I Wrong To Tell My Sister What Not To Wear?')")
 
 SAFETY_RULES = (
     "All characters and events are fictional. No identifiable real people, real tragedies or real brands as villains. "

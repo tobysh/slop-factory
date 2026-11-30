@@ -210,12 +210,12 @@ PREMISE_NOTE = ("For horror, the 'twist' field must be the concrete climax and s
                 "final scene, what it costs them, and the last specific image. A vague realisation ('they realise "
                 "they were being watched') is not enough.")
 
-HEADLINE = ("an open question to a horror forum, 8-18 words, Title Case, ending in a question mark, that the story "
-            "answers in the first person. Ask for the most disturbing specific experience, with one concrete detail "
-            "that makes it shocking and not generic. Never explain the horror, and it must be something the story "
+HEADLINE = ("a short, open question to a horror forum, 8-14 words, Title Case, ending in a question mark, that the story "
+            "answers in the first person. Name the kind of experience in general terms and never the plot: no more than "
+            "one concrete detail, no 'and' joining two ideas. Never explain the horror, it must be something the story "
             "really contains and must not be gory "
-            "(e.g. 'What Is The Creepiest Thing You Ever Found In A Storage Unit?' or 'Has Anyone Else Heard Their "
-            "Own Voice Answer The Phone At Three In The Morning?')")
+            "(e.g. 'What Is The Creepiest Thing You Ever Found In A Storage Unit?' or 'Has Anyone Else Heard A Voice "
+            "In The Night?')")
 
 GENRE_TEXT = (
     "first-person psychological or body horror in the style of online no-sleep forums. An ordinary narrator "

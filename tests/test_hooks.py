@@ -74,9 +74,11 @@ class PromptTests(unittest.TestCase):
         self.assertIn("cold-open first line", self.prompt(se.propose_premises, "revenge", 3, []))
         self.assertIn("Beat 1 is the cold open", self.prompt(se.plan_beats, "revenge", {"premise": "p", "twist": "t"}, 400))
 
-    def test_headlines_lead_with_the_shocking_fact_and_stay_honest(self):
+    def test_headlines_stay_broad_and_honest(self):
+        # The headline names the kind of situation; the shocking specifics belong to the story's cold open.
         for text in (se.DEFAULT_HEADLINE, horror_seeds.HEADLINE):
-            self.assertIn("shocking", text)
+            self.assertIn("never the plot", text)
+            self.assertIn("8-14 words", text)
             self.assertIn("really", text)
         self.assertIn("not be gory", horror_seeds.HEADLINE)
 
