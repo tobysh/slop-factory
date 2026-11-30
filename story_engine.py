@@ -1342,6 +1342,21 @@ def hook_problem(body, genre=""):
     return ""
 
 
+HOOK_FIX = ("Change only the opening: start on the single most shocking, specific moment, in twelve words or fewer, "
+            "followed by a sentence that raises the stakes. Keep everything else.")
+
+
+def hook_only_failure(scores):
+    """True when the hook is the one weak score and every other dimension already clears the pass mark.
+
+    These drafts are otherwise good, so a one-sentence opening edit is far cheaper than a full rewrite."""
+    n = normalise_scores(scores)
+    keys = SCORE_KEYS + (["structure"] if "structure" in n else [])
+    if not n["policy_ok"] or any(n[k] is None for k in keys):
+        return False
+    return n["hook"] < PASS_MEAN and all(n[k] >= PASS_MEAN for k in keys if k != "hook")
+
+
 def worth_repairing(scores):
     """Reserve small edits for complete, near-passing scores with few weak areas."""
     values = [to_score(scores.get(key)) for key in SCORE_KEYS + (["structure"] if "structure" in scores else [])]
@@ -1780,7 +1795,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
         wild = COMMENT_BAIT and random.random() < WILD_BAIT_CHANCE   # one decision per story, kept across rewrites
         if wild:
             print("[note] This story gets a wild comment-bait detail")
-        repair_kind = ""          # what the pending repair fixes: "length", "continuity" or "score"
+        repair_kind = ""          # what the pending repair fixes: "length", "hook", "continuity", "score" or "score_hook"
         skip_continuity = False   # the writer already reviewed this draft's continuity report
         max_drafts = (MAX_REWRITES_LONG if words > PART_WORDS * 1.5 else MAX_REWRITES) + 1
 
@@ -1805,7 +1820,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 try:
                     story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity",
                                          shorten=repair_kind == "length" and len(story["body"].split()) > length_bounds(words, story["title"])[1])
-                    skip_continuity = repair_kind == "continuity"
+                    # A continuity verdict or an opening-only edit of a draft that already passed continuity needs no recheck.
+                    skip_continuity = repair_kind in ("continuity", "score_hook")
                 except (LLMError, ValueError) as exc:
                     print(f"[repair] Could not apply edits: {exc}; falling back to rewrite")
                     if STOP.is_set():
@@ -1839,8 +1855,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
 
             weak = hook_problem(story["body"], genre)
             if weak:
-                notes = (weak + " Change only the opening: start on the single most shocking, specific moment, in twelve "
-                         "words or fewer, followed by a sentence that raises the stakes. Keep everything else.")
+                notes = weak + " " + HOOK_FIX
                 # A one-sentence edit is far cheaper than a rewrite, so it gets the repair when it is still available.
                 repair_pending = "hook" not in repair_used and draft < max_drafts
                 repair_kind = "hook"
@@ -1872,8 +1887,13 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if not passes(scores):
                 detail = score_failure_reason(scores)
                 notes = detail
-                repair_pending = "score" not in repair_used and draft < max_drafts and worth_repairing(scores)
-                repair_kind = "score"
+                if hook_only_failure(scores) and "score_hook" not in repair_used and draft < max_drafts:
+                    notes = ("Only the opening is weak; every other score passes. " + HOOK_FIX
+                             + (" Editor feedback: " + scores["notes"] if scores.get("notes") else ""))
+                    repair_pending, repair_kind = True, "score_hook"
+                else:
+                    repair_pending = "score" not in repair_used and draft < max_drafts and worth_repairing(scores)
+                    repair_kind = "score"
                 reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
                 explain_rejection("scored_too_low", detail)
                 continue

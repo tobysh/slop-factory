@@ -72,7 +72,8 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   (`STORY_CLAUDE_LENGTH_FACTOR`). Short-form targets are clamped below accepted bounds
   with headline space, so an overshoot setting cannot demand an impossible length.
 - Near-miss lengths and continuity reports go to `repair_story` (small edits), not full
-  rewrites. A continuity repair may decline (`allow_none`), and the checker isn't rerun.
+  rewrites. A score failure where only the hook is weak (`hook_only_failure()`: every other score clears
+  `PASS_MEAN`) gets one opening-only repair (`score_hook`) and is rescored without a continuity recheck. A continuity repair may decline (`allow_none`), and the checker isn't rerun.
   `verified_issues()` drops continuity issues whose quotes don't appear in the story:
   qwen3:8b invents contradictions.
 - Voice speed/pitch are applied after synthesis by `video_stage.voiced()` / `style_voice()` (`--speed`,

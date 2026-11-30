@@ -56,7 +56,7 @@ class RepairRoutingTests(unittest.TestCase):
             writer = stack.enter_context(patch.object(se, 'write_story', side_effect=drafts))
             repair = stack.enter_context(patch.object(se, 'repair_story', return_value=repaired))
             checker = stack.enter_context(patch.object(se, 'check_continuity', side_effect=continuity))
-            stack.enter_context(patch.object(se, 'score_story', return_value=scores))
+            scorer = stack.enter_context(patch.object(se, 'score_story', **({'side_effect': scores} if isinstance(scores, list) else {'return_value': scores})))
             for name, value in [('CONTINUITY_CHECK', True), ('PASS_MIN', 5), ('PASS_MEAN', 7), ('BACKEND', 'api'),
                                 ('MAX_REWRITES', 2), ('WPM', 170)]:
                 stack.enter_context(patch.object(se, name, value))
@@ -65,6 +65,7 @@ class RepairRoutingTests(unittest.TestCase):
             self.addCleanup(se.STOP.clear)
             self.addCleanup(setattr, se._usage_context, 'tracker', None)
             made = se.run('horror', 1, 180, db_path=str(root / 'stories.db'), workers=1)
+        self.scorer = scorer
         return made, writer, repair, checker, output.getvalue()
 
     good = dict({k: 8 for k in se.SCORE_KEYS}, policy_ok=True, notes='')
@@ -95,6 +96,24 @@ class RepairRoutingTests(unittest.TestCase):
         writer.assert_called_once()
         self.assertTrue(repair.call_args.kwargs['allow_none'])
         checker.assert_called_once()   # the writer adjudicated the report; the checker is not rerun
+
+
+    def test_hook_only_failure_gets_an_opening_edit_without_continuity_recheck(self):
+        ok = {'title': 'The Door', 'body': ' '.join(['word'] * 180)}
+        weak_hook = dict(self.good, hook=3, notes='The opening is scene-setting.')
+        made, writer, repair, checker, text = self.run_loop([ok], [[]], ok, [weak_hook, self.good])
+        self.assertEqual(made, 1)
+        writer.assert_called_once()                       # no full rewrite
+        repair.assert_called_once()
+        self.assertIn('Only the opening is weak', repair.call_args.args[3])
+        self.assertIn('scene-setting', repair.call_args.args[3])
+        checker.assert_called_once()                      # continuity already passed on this draft
+        self.assertEqual(self.scorer.call_count, 2)
+
+    def test_weak_hook_with_other_weak_scores_is_not_an_opening_edit(self):
+        self.assertFalse(se.hook_only_failure(dict(self.good, hook=3, twist=6)))
+        self.assertTrue(se.hook_only_failure(dict(self.good, hook=3)))
+        self.assertFalse(se.hook_only_failure(dict(self.good, hook=3, policy_ok=False)))
 
 
 class RepairDeclineTests(unittest.TestCase):

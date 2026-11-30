@@ -124,7 +124,8 @@ class ConsumerTests(unittest.TestCase):
             sid = se.save_approved(con, "horror", {"premise": "p", "twist": "t"}, {"title": "The Night Guard", "body": "b"},
                                    {}, __import__("numpy").zeros(2), __import__("numpy").zeros(2))
         con.close()
-        self.assertEqual(sorted(p.name for p in (self.root / "out").iterdir()),
+        # out/ also holds the model_logs/ audit folder; only the story files are named by naming.py
+        self.assertEqual(sorted(p.name for p in (self.root / "out").iterdir() if p.is_file()),
                          [f"{sid:05d}-horror-the-night-guard.json", f"{sid:05d}-horror-the-night-guard.txt"])
 
     def test_webui_finds_and_deletes_new_style_files(self):
