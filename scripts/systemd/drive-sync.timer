@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly Google Drive copy of videos/
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -12,3 +12,5 @@ for genre in "${genres[@]}"; do
 done
 "$py" video_stage.py --all
 "$py" publisher.py run
+# Back up to Google Drive when rclone is set up (see scripts/sync_drive.sh). A failure here never fails the run.
+if command -v rclone >/dev/null; then ./scripts/sync_drive.sh || echo "[sync] Drive copy failed; run ./scripts/sync_drive.sh to retry."; fi

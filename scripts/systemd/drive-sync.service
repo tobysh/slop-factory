@@ -1,0 +1,8 @@
+# Copy both files to ~/.config/systemd/user/, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now drive-sync.timer
+[Unit]
+Description=Copy videos/ to Google Drive
+
+[Service]
+Type=oneshot
+ExecStart=%h/code/yt-videos/scripts/sync_drive.sh
