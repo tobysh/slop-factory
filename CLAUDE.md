@@ -42,6 +42,7 @@ Claude, Ollama or Edge TTS, and never write to the real `stories.db`.
 | `local_narration.py` | Kokoro ONNX TTS wrapper. |
 | `readiness.py` | Read-only setup checks shown in the UI. |
 | `publisher.py` | Review queue (`uploads` table) and stdlib YouTube resumable upload with OAuth. Default is private uploads with review required; `SetupError` never uses up a video's attempts. |
+| `analytics.py` | YouTube Analytics stats for uploaded videos (`video_stats` table, latest snapshot) and the genre / voice / hook comparison shown in the Library. Uses `publisher`'s sign-in, whose scope now includes `yt-analytics.readonly`. Tests fake `request`; never call it unpatched. |
 | `admin.py` | Inventory and wipe of generated data (CLI and the Admin tab). Always backs up `stories.db` to `backups/` first, requires the typed word `DELETE`, only deletes `NNNNN.*` files in the video and out folders, never follows symlinks. |
 | `metadata.py` | Upload title, hashtags, search tags and captions, added to `videos/NNNNN.json` by the render step (`enrich`). One cheap `metadata` stage model call with a safe fallback; `trending_tags` come from config.json. Tests must stub `metadata.enrich` or `ask_json`: it reaches a real backend otherwise. |
 | `launcher.py` | Starts and stops a project-owned Ollama, then the web UI. |

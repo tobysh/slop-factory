@@ -981,6 +981,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
     meta = {
         "story_id": sid, "title": short_title(title), "format": args.format, "file": out.name,
         "duration": round(total, 1),
+        "tts": args.tts, "voice": args.voice,   # analytics.py compares voices by these
         "voice_speed": speed,
         "voice_pitch": pitch,
         "description": f"{title}\n\n" + ("Narrated by a synthetic voice." if imported else

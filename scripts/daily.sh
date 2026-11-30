@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One unattended pass: write stories -> render videos -> queue -> upload what is approved.
+# One unattended pass: write stories -> render videos -> queue -> upload what is approved -> refresh stats.
 #   GENRE=horror COUNT=3 ./scripts/daily.sh
 # Needs Ollama running when the backend is local or hybrid (scripts/serve_local.sh, or the ollama service).
 # With publish.require_review=true (the default) nothing is uploaded until you run: publisher.py approve ...
@@ -12,3 +12,4 @@ for genre in "${genres[@]}"; do
 done
 "$py" video_stage.py --all
 "$py" publisher.py run
+"$py" analytics.py refresh || echo "Stats were not refreshed; see the message above."

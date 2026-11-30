@@ -30,6 +30,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import admin
+import analytics
 import app_config
 import naming
 import readiness
@@ -80,6 +81,7 @@ class LogBuf(io.TextIOBase):
 LOG = LogBuf()
 JOB = {"running": False, "phase": "", "genre": "", "count": 0, "words": 0, "workers": 1, "made": 0, "error": ""}
 JOB_LOCK = threading.Lock()
+STATS_LOCK = threading.Lock()   # one YouTube stats refresh at a time
 
 
 def job_main(genre, count, words, workers, render, fmt, ask_style=None):
@@ -167,24 +169,62 @@ def video_path(sid):
     return naming.find(vs.VIDEO_DIR, sid, ".mp4")
 
 
+def story_stats(con, sid=None):
+    """Latest YouTube stats by story id (all stories, or one). Empty before the first refresh."""
+    try:
+        rows = con.execute("SELECT story_id, views, avg_view_pct, avg_view_duration, likes, fetched FROM video_stats "
+                           "WHERE platform='youtube'" + (" AND story_id=?" if sid is not None else ""),
+                           (() if sid is None else (sid,))).fetchall()
+    except Exception:  # no video_stats table yet: stats were never fetched
+        return {}
+    return {r[0]: {"views": r[1], "avg_view_pct": r[2], "avg_view_duration": r[3], "likes": r[4], "fetched": r[5]}
+            for r in rows}
+
+
+def stats_summary():
+    con = analytics.open_db(se.DB_PATH)
+    try:
+        return analytics.summary(con, vs.VIDEO_DIR)
+    finally:
+        con.close()
+
+
+def refresh_stats(force=False):
+    if not STATS_LOCK.acquire(blocking=False):
+        raise ValueError("Stats are already being fetched. Wait a moment and try again.")
+    try:
+        con = analytics.open_db(se.DB_PATH)
+        notes = []
+        try:
+            analytics.refresh(con, force=force, log=notes.append)
+        finally:
+            con.close()
+        return {"ok": True, "message": " ".join(n.replace("[warn] ", "").replace("[stats] ", "") for n in notes),
+                **stats_summary()}
+    finally:
+        STATS_LOCK.release()
+
+
 def list_stories():
     con = db()
     rows = con.execute(
         "SELECT id, created, genre, title, body, scores, human_rating FROM stories WHERE status='approved' ORDER BY id DESC"
     ).fetchall()
+    stats = story_stats(con)
     con.close()
     out = []
     for i, created, genre, title, body, scores, rating in rows:
         sc = json.loads(scores or "{}")
         out.append({"id": i, "created": created, "genre": genre, "title": title, "words": len(body.split()),
                     "scores": sc, "model_mean": model_mean(sc), "human_rating": rating,
-                    "has_video": video_path(i) is not None})
+                    "has_video": video_path(i) is not None, "views": (stats.get(i) or {}).get("views")})
     return out
 
 
 def get_story(sid):
     con = db()
     r = con.execute("SELECT id, genre, premise, twist, title, body, scores, human_rating FROM stories WHERE id=?", (sid,)).fetchone()
+    stats = story_stats(con, sid).get(sid)
     con.close()
     if not r:
         return None
@@ -199,7 +239,7 @@ def get_story(sid):
             "scores": json.loads(r[6] or "{}"), "words": len(r[5].split()), "human_rating": r[7],
             "has_video": video_path(sid) is not None, "video_meta": meta,
             "video_file": video_path(sid).name if video_path(sid) else None,
-            "file_stem": naming.stem(r[0], r[1], r[4])}
+            "file_stem": naming.stem(r[0], r[1], r[4]), "stats": stats}
 
 
 def delete_story(sid):
@@ -410,6 +450,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "confirm": admin.CONFIRM_WORD})
             if u.path == "/api/calibration":
                 return self._json(calibration())
+            if u.path == "/api/analytics":
+                return self._json(stats_summary())
             if u.path == "/api/stories":
                 return self._json(list_stories())
             if u.path == "/api/story":
@@ -492,6 +534,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/story/rating":
                 set_rating(int(d["id"]), d.get("rating"))
                 return self._json({"ok": True, "calibration": calibration()})
+            if path == "/api/analytics/refresh":
+                return self._json(refresh_stats(bool(d.get("force"))))
             if path == "/api/stop":
                 se.STOP.set()
                 return self._json({"ok": True})
@@ -600,11 +644,18 @@ main{max-width:1176px;padding:24px 28px 64px}.page-title{margin:32px 0 28px}h2{f
   <div class="gap"><input id="ifile" type="file" accept=".txt,text/plain" style="max-width:260px"><span class="dim" id="iwords" style="align-self:center"></span></div>
   <div class="gap"><button class="btn" id="iadd">Add and render video</button><button class="btn sec" id="iaddonly">Add only</button><span id="imsg" class="dim" style="align-self:center"></span></div></div>
  <div class="card dim" id="cal"></div>
- <div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Genre</th><th>Words</th><th>Model score</th><th>Your rating</th><th>Video</th></tr></thead><tbody id="stories"></tbody></table>
+ <div class="card" id="perf"><div class="row"><div><strong>Performance on YouTube</strong><div class="dim" id="perfsum">Loading…</div></div>
+  <div style="flex:0 0 170px"><label>Compare by</label><select id="perfby"><option value="genre">Genre</option><option value="voice">Voice</option><option value="hook_length">Hook length</option><option value="hook_kind">Hook style</option><option value="title_source">Upload title</option></select></div>
+  <button class="btn sec" id="perfrefresh" style="flex:0 0 auto">Refresh stats</button></div>
+  <div id="perfmsg" class="dim" style="margin-top:8px" aria-live="polite"></div>
+  <table id="perfgroups" class="hidden" style="margin-top:12px"><thead><tr><th>Group</th><th>Videos</th><th>Median views</th><th>Total views</th><th title="Average share of the video watched. Over 100% means viewers loop it.">Avg viewed</th><th>Avg watch</th><th title="Viewers still watching halfway through, from YouTube's retention curve.">Kept at 50%</th><th>Likes per 1k views</th></tr></thead><tbody></tbody></table>
+  <details id="perfvids" class="hidden" style="margin-top:12px"><summary class="dim" style="cursor:pointer">Each uploaded video</summary><table><thead><tr><th>#</th><th>Title</th><th>Hook</th><th>Voice</th><th>Views</th><th>Avg viewed</th><th>Kept at 50%</th></tr></thead><tbody></tbody></table></details></div>
+ <div class="card"><table><thead><tr><th>#</th><th>Title</th><th>Genre</th><th>Words</th><th>Model score</th><th>Your rating</th><th>Video</th><th>Views</th></tr></thead><tbody id="stories"></tbody></table>
  <div id="nostories" class="dim hidden" style="padding:12px 0">No approved stories yet.</div></div>
  <div class="card hidden" id="viewer"><div class="row"><div><strong id="vtitle"></strong> <span class="pill" id="vmeta"></span></div></div>
   <div class="dim" id="vpremise" style="margin:6px 0 10px"></div>
   <div class="dim hidden" id="vbait" style="margin:-4px 0 10px"></div>
+  <div class="dim hidden" id="vstats" style="margin:-4px 0 10px"></div>
   <div id="vvidbox" class="hidden" style="margin-bottom:12px"><video id="vvid" controls preload="metadata" style="max-height:60vh;max-width:100%;border-radius:8px;background:#000"></video>
    <div class="gap"><a class="btn sec" id="vviddl" style="text-decoration:none" download>Download .mp4</a><button class="btn sec" id="vcap">Copy upload caption</button><span class="dim" id="vvmeta" style="align-self:center"></span></div></div>
   <div class="story" id="vbody"></div>
@@ -748,17 +799,30 @@ async function poll(){try{status=await api('/api/status')}catch(e){$('job-state'
   (st.backend==='local'?'Local story mode: start Ollama and check the downloaded model in Settings. ':'')+(!st.has_ffmpeg?'ffmpeg was not found: stories will work, but videos cannot be rendered.':!st.footage_files?'No footage in the footage/ folder yet: add gameplay clips before rendering videos.':'');
 }
 setInterval(()=>{if(cur==='generate'||(status&&status.job.running))poll()},1500);
-async function loadStories(){api('/api/calibration').then(showCal);const rows=await api('/api/stories');$('nostories').classList.toggle('hidden',rows.length>0);
+async function loadStories(){api('/api/calibration').then(showCal);api('/api/analytics').then(showPerf).catch(e=>$('perfsum').textContent=e.message);const rows=await api('/api/stories');$('nostories').classList.toggle('hidden',rows.length>0);
  $('stories').innerHTML='';for(const r of rows){const v=Object.entries(r.scores).filter(([k,x])=>typeof x==='number').map(([k,x])=>x);const avg=v.length?(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1):'-';
-  const tr=document.createElement('tr');tr.className='item';for(const x of [r.id,r.title,r.genre,r.words,avg,r.human_rating==null?'-':r.human_rating,r.has_video?'yes':'-']){const td=document.createElement('td');td.textContent=x;tr.appendChild(td)}tr.onclick=()=>view(r.id);$('stories').appendChild(tr)}}
+  const tr=document.createElement('tr');tr.className='item';for(const x of [r.id,r.title,r.genre,r.words,avg,r.human_rating==null?'-':r.human_rating,r.has_video?'yes':'-',r.views==null?'-':fmtN(r.views)]){const td=document.createElement('td');td.textContent=x;tr.appendChild(td)}tr.onclick=()=>view(r.id);$('stories').appendChild(tr)}}
 async function view(id){const s=await api('/api/story?id='+id);viewId=id;$('viewer').classList.remove('hidden');$('vtitle').textContent=s.title;$('vmeta').textContent=`#${s.id} · ${s.genre} · ${s.words} words · about ${(s.words/wpm).toFixed(1)} min`;
- $('vrate').value=s.human_rating==null?'':s.human_rating;$('vpremise').textContent=s.premise;
+ $('vrate').value=s.human_rating==null?'':s.human_rating;$('vpremise').textContent=s.premise;const st=s.stats;$('vstats').classList.toggle('hidden',!st);
+ if(st)$('vstats').textContent=`On YouTube: ${fmtN(st.views)} views · ${fmtPct(st.avg_view_pct)} watched on average · ${fmtS(st.avg_view_duration)} average watch · ${fmtN(st.likes)} likes`;
  const bait=(s.scores&&s.scores.comment_bait)||[];$('vbait').classList.toggle('hidden',!bait.length);$('vbait').textContent='Planted for comments: '+bait.join(' · ');$('vbody').textContent=s.body;$('vdl').href='/api/story.txt?id='+id;
  $('vvidbox').classList.toggle('hidden',!s.has_video);const vid=$('vvid');
  if(s.has_video){const src='/api/video?id='+id+'&t='+Date.now();vid.src=src;$('vviddl').href=src;$('vviddl').download=s.video_file||`${String(id).padStart(5,'0')}.mp4`;const m=s.video_meta;
   $('vvmeta').textContent=m?`${m.duration}s · ${m.format}`+(m.format==='vertical'&&!m.shorts_eligible?' · too long for Shorts':'')+(m.tiktok_rewards_eligible===false?' · under 1 min for TikTok rewards':''):'';$('vcap').dataset.text=m?m.description:s.title}
  else{vid.removeAttribute('src');vid.load()}
  $('viewer').scrollIntoView({behavior:'smooth'})}
+let perf=null;
+const fmtPct=v=>v==null?'-':Math.round(v)+'%',fmtS=v=>v==null?'-':Math.round(v)+'s',fmtN=v=>v==null?'-':(+v).toLocaleString();
+function cells(tr,vals){for(const x of vals){const td=document.createElement('td');if(x instanceof Node)td.appendChild(x);else td.textContent=x;tr.appendChild(td)}}
+function showPerf(d){perf=d;const n=d.videos.length;
+ $('perfsum').textContent=!n?'Nothing uploaded yet. Uploaded videos appear here with their views and retention, so you can see which genres, hooks and voices work.':!d.with_stats?`${n} uploaded video${n>1?'s':''}. Press Refresh stats to fetch their numbers from YouTube.`:`${d.with_stats} of ${n} uploaded videos have stats, last fetched ${new Date(d.fetched*1000).toLocaleString()}. YouTube's numbers lag about two days, and private videos have no views.`;
+ $('perfrefresh').disabled=!n;const groups=d.groups[$('perfby').value]||[];$('perfgroups').classList.toggle('hidden',!groups.length);const gb=$('perfgroups').querySelector('tbody');gb.innerHTML='';
+ for(const g of groups){const tr=document.createElement('tr');cells(tr,[g.value,g.videos,fmtN(g.median_views),fmtN(g.total_views),fmtPct(g.avg_view_pct),fmtS(g.avg_view_duration),fmtPct(g.kept_at_half),g.likes_per_1k==null?'-':g.likes_per_1k]);gb.appendChild(tr)}
+ $('perfvids').classList.toggle('hidden',!n);const vb=$('perfvids').querySelector('tbody');vb.innerHTML='';
+ for(const v of d.videos){const tr=document.createElement('tr');const a=document.createElement('a');a.href=v.url;a.target='_blank';a.rel='noopener';a.textContent=v.title;a.style.color='var(--acc)';
+  cells(tr,[v.id,a,v.hook.text||'-',v.voice,v.has_stats?fmtN(v.views):'-',v.has_stats?fmtPct(v.avg_view_pct):'-',v.retention&&v.retention['0.5']!=null?fmtPct(v.retention['0.5']*100):'-']);vb.appendChild(tr)}}
+$('perfby').onchange=()=>perf&&showPerf(perf);
+$('perfrefresh').onclick=async()=>{const b=$('perfrefresh');b.disabled=true;$('perfmsg').textContent='Fetching stats from YouTube…';try{const r=await api('/api/analytics/refresh',{});$('perfmsg').textContent=r.message||'Updated.';showPerf(r);loadStories()}catch(e){$('perfmsg').textContent=e.message;b.disabled=false}};
 $('vcap').onclick=async()=>{await navigator.clipboard.writeText($('vcap').dataset.text||'');$('vcap').textContent='Copied';setTimeout(()=>$('vcap').textContent='Copy upload caption',1200)};
 $('vrsave').onclick=async()=>{try{const v=$('vrate').value;const r=await api('/api/story/rating',{id:viewId,rating:v===''?null:+v});$('vrmsg').textContent='Saved';setTimeout(()=>$('vrmsg').textContent='',1500);showCal(r.calibration);loadStories()}catch(e){$('vrmsg').textContent=e.message}};
 function showCal(c){const rj=Object.entries(c.rejected||{}).map(([k,v])=>k.replace(/_/g,' ')+': '+v).join(', ')||'none';

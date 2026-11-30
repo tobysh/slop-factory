@@ -207,6 +207,25 @@ Things to know:
 - A failed upload is retried up to three times; approving it again resets that. Running out of
   quota stops the run and leaves videos queued.
 
+**Tracking performance**
+
+`analytics.py` reads views, watch time, average percentage viewed, likes and the audience
+retention curve of every uploaded video from the YouTube Analytics API and keeps the latest
+numbers in `stories.db` (table `video_stats`). The Library tab's **Performance on YouTube** panel
+compares them by genre, voice, hook length, hook style (statement, question, dialogue) and
+whether the upload title came from the model, and lists each video with its opening line.
+
+```sh
+.venv/bin/python analytics.py refresh      # fetch stats (at most every 6 hours; --force to override)
+.venv/bin/python analytics.py report       # the same comparison in the terminal
+```
+
+One-time setup, if you signed in before this existed: enable **YouTube Analytics API** in the
+same Google Cloud project, then run `publisher.py auth youtube` again so the sign-in includes
+read-only analytics access. YouTube's numbers lag about two days and private videos have no views.
+Voices are recorded in each video's `.json` from now on; older videos show "not recorded".
+`scripts/daily.sh` refreshes stats at the end of its pass.
+
 ## Activity and logs
 
 The Generate screen separates batch controls from live activity. Healthy setup
