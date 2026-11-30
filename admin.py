@@ -119,6 +119,39 @@ def _delete(paths):
     return removed
 
 
+def prune_rejected(days, loc=None, now=None, dry_run=False, log=print):
+    """Delete rejected drafts older than `days` days (0 = keep forever). Approved stories are never touched.
+
+    The database is backed up first, and only when something will actually be deleted. Premise memory is kept,
+    so pruned ideas are still not reused. Returns {"eligible": n, "removed": n, "backup": path or None}."""
+    loc = loc or Locations()
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
+        raise ValueError("Retention must be a whole number of days, or 0 to keep rejected drafts forever.")
+    result = {"eligible": 0, "removed": 0, "backup": None}
+    if days == 0 or not loc.db.is_file():
+        return result
+    cutoff = (time.time() if now is None else now) - days * 86400
+    con = sqlite3.connect(loc.db)
+    try:
+        ids = [r[0] for r in con.execute(
+            "SELECT id FROM stories WHERE status LIKE 'rejected:%' AND created IS NOT NULL AND created < ?", (cutoff,))]
+        result["eligible"] = len(ids)
+        if dry_run or not ids:
+            return result
+        result["backup"] = str(backup_db(loc))
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            con.execute(f"DELETE FROM stories WHERE status LIKE 'rejected:%' AND id IN ({','.join('?' * len(chunk))})", chunk)
+        con.commit()
+        result["removed"] = len(ids)
+    finally:
+        con.close()
+    for sid in ids:
+        _delete(naming.files_for(loc.out, sid))
+    log(f"[admin] removed {len(ids)} rejected draft(s) older than {days} days; backup {result['backup']}")
+    return result
+
+
 def wipe(categories, loc=None, confirm=None, log=print):
     """Delete the chosen categories after backing up the database. `confirm` must equal CONFIRM_WORD."""
     loc = loc or Locations()

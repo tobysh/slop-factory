@@ -205,6 +205,17 @@ def job_main(spec):
         LOG.close_file()
         if QUEUE:
             _launch(QUEUE.pop(0))
+    auto_prune()
+
+
+def auto_prune():
+    """Apply the retention setting to rejected drafts. A failure here must never affect a job."""
+    if not se.REJECT_RETENTION_DAYS:
+        return
+    try:
+        admin.prune_rejected(se.REJECT_RETENTION_DAYS, admin.Locations(), log=lambda *_: None)
+    except Exception as exc:
+        se.audit_event("prune_failed", error=str(exc))
 
 
 def _prune_logs():
@@ -619,6 +630,7 @@ def settings():
         "local_voices": dict(vs.local_tts.VOICES),
         "kokoro_ready": probes()["kokoro_ready"],
         "pass_mean": se.PASS_MEAN,
+        "reject_retention_days": se.REJECT_RETENTION_DAYS,
         "premise_sim": se.PREMISE_SIM_MAX,
         "samples_per_prompt": se.SAMPLES_PER_PROMPT,
         "workers": se.WORKERS,
@@ -718,6 +730,11 @@ def apply_settings(d):
         vs.NARRATION.update(narration)
     if d.get("backend") in ("api", "cli", "local", "hybrid"):
         se.BACKEND = d["backend"]
+    if "reject_retention_days" in d:
+        days = d["reject_retention_days"]
+        if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 3650:
+            raise ValueError("Keep rejected drafts for 0 (forever) to 3650 days.")
+        se.REJECT_RETENTION_DAYS = days
     if "pass_mean" in d:
         se.PASS_MEAN = min(10.0, max(1.0, float(d["pass_mean"])))
     if "premise_sim" in d:
@@ -866,6 +883,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"job": job, "queue": queue_view(), "log": snap.pop("lines"), "settings": settings(),
                                    "genres": list(se.GENRES), "wpm": se.WPM, "activity": snap,
                                    "model_activity": LIVE.snapshot(include_text=False)})
+            if u.path == "/api/admin/retention":
+                days = int(q.get("days") or se.REJECT_RETENTION_DAYS)
+                return self._json({"days": days, **admin.prune_rejected(days, admin.Locations(), dry_run=True)})
             if u.path == "/api/admin/inventory":
                 return self._json({"inventory": admin.inventory(admin.Locations()), "running": JOB["running"],
                                    "confirm": admin.CONFIRM_WORD})
@@ -1032,6 +1052,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/sample/delete":
                 safe_sample_path(d["name"]).unlink(missing_ok=True)
                 return self._json({"ok": True})
+            if path == "/api/admin/prune":
+                ensure_not_running("Removing old rejected drafts")
+                return self._json({"ok": True, **admin.prune_rejected(d.get("days"), admin.Locations(), log=lambda *_: None)})
             if path == "/api/admin/wipe":
                 ensure_not_running("Deleting data")
                 chosen = d.get("categories")
@@ -1042,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 ensure_idle()
                 apply_settings(d)
-                keys = ("backend", "local", "local_models", "narration", "video", "video_genres", "pass_mean", "premise_sim",
+                keys = ("backend", "local", "local_models", "narration", "video", "video_genres", "pass_mean", "reject_retention_days", "premise_sim",
                         "samples_per_prompt", "workers", "models", "pairwise_rounds",
                         "pairwise_min_wins", "continuity", "engagement", "comment_bait")
                 current = settings()
@@ -1279,6 +1302,11 @@ select,input:not([type=checkbox]):not([type=radio]),textarea{border-color:var(--
  </details>
  <div class="gap"><button class="btn sec" id="local_refresh">Refresh model list</button><button class="btn sec" id="local_check">Check local models</button></div><p class="dim" id="local_models_message" role="status"></p><p class="dim" id="local_message" role="status"></p>
  </div>
+ <h3 class="section-heading">Rejected drafts</h3>
+ <div class="row" style="margin-top:14px"><div><label for="reject_retention_days">Keep rejected drafts</label><select id="reject_retention_days"><option value="0">Forever</option><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+  <p class="dim" style="margin-top:6px">Older rejected drafts are removed after each batch. Approved stories, videos and premise memory are never removed, and the database is backed up first. Removing drafts also removes their rejection counts, which are useful when tuning the pass mark.</p></div>
+ <div style="flex:0 0 auto;align-self:end"><button class="btn sec" id="retention-prune" type="button">Remove old drafts now</button></div></div>
+ <p class="dim" id="retention-msg" role="status"></p>
  <h3 class="section-heading">Quality &amp; originality</h3><div class="row" style="margin-top:14px"><div><label for="premise_sim">Premise similarity limit (0.3-0.99, lower is stricter)</label><input id="premise_sim" type="number" min="0.3" max="0.99" step="0.01"></div>
  <div><label for="pairwise_rounds">Head-to-head rounds vs a sample (0 turns it off)</label><input id="pairwise_rounds" type="number" min="0" max="5"></div>
  <div><label for="pairwise_min_wins">Rounds the story must win</label><input id="pairwise_min_wins" type="number" min="0" max="5"></div></div>
@@ -1542,14 +1570,19 @@ $('tts_preview').onclick=async()=>{const btn=$('tts_preview');btn.disabled=true;
  if(!r.ok){const e=await r.json();throw new Error(e.error||'Voice preview failed')}
  const blob=await r.blob();if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=URL.createObjectURL(blob);const audio=$('tts_audio');audio.src=previewUrl;audio.classList.remove('hidden');$('tts_message').textContent='Preview ready. Save settings to use this voice for videos.';audio.play().catch(()=>{});
  }catch(e){$('tts_message').textContent=e.message}finally{btn.disabled=false}};
-async function loadSettings(){const s=(await api('/api/status')).settings;for(const k of ['backend','pass_mean','premise_sim','samples_per_prompt','pairwise_rounds','pairwise_min_wins'])$(k).value=s[k];$('m_write').value=s.models.write;$('m_score').value=s.models.score;$('workers_s').value=s.workers;$('continuity').checked=s.continuity;$('engagement').checked=s.engagement;$('comment_bait').checked=s.comment_bait;
+async function loadSettings(){const s=(await api('/api/status')).settings;if(![...$('reject_retention_days').options].some(o=>+o.value===s.reject_retention_days))$('reject_retention_days').add(new Option(s.reject_retention_days+' days',s.reject_retention_days));$('reject_retention_days').value=s.reject_retention_days;for(const k of ['backend','pass_mean','premise_sim','samples_per_prompt','pairwise_rounds','pairwise_min_wins'])$(k).value=s[k];$('m_write').value=s.models.write;$('m_score').value=s.models.score;$('workers_s').value=s.workers;$('continuity').checked=s.continuity;$('engagement').checked=s.engagement;$('comment_bait').checked=s.comment_bait;
  for(const stage of Object.keys(localTaskLabels))selectValue('lm-'+stage,s.local_models?.[stage]||'');
  $('local_url').value=s.local.url;selectValue('local_model',s.local.model);selectValue('local_context',String(s.local.context));showBackend();
  $('tts_local_voice').replaceChildren(...Object.entries(s.local_voices).map(([value,label])=>new Option(label,value)));
  selectValue('tts_backend',s.narration.backend);selectValue('tts_local_voice',s.narration.local_voice);selectValue('tts_edge_voice',s.narration.edge_voice);selectValue('tts_rate',s.narration.rate);selectValue('tts_speed',String(s.narration.speed));selectValue('tts_pitch',String(s.narration.pitch));
  $('tts_status').textContent=s.kokoro_ready?'Local voice files are installed. Preview voices to choose the delivery you prefer.':'Local voice files are missing. Run .venv/bin/python scripts/setup_kokoro.py to install them.';
  $('env').textContent=`Story model: ${s.backend==='hybrid'?s.local.model+' + Claude Code':s.backend==='local'?s.local.model:s.backend==='cli'?'Claude Code default':s.model}. API key found: ${s.has_api_key?'yes':'no'}. Claude Code CLI found: ${s.has_claude_cli?'yes':'no'}. ffmpeg found: ${s.has_ffmpeg?'yes':'no'}. Footage files: ${s.footage_files}.`}
-$('ssave').onclick=async()=>{try{await api('/api/settings',{local:localSettings(),local_models:localTaskModels(),narration:narrationSettings(),backend:$('backend').value,pass_mean:$('pass_mean').value,workers:$('workers_s').value,premise_sim:$('premise_sim').value,samples_per_prompt:$('samples_per_prompt').value,pairwise_rounds:$('pairwise_rounds').value,pairwise_min_wins:$('pairwise_min_wins').value,continuity:$('continuity').checked,engagement:$('engagement').checked,comment_bait:$('comment_bait').checked,models:{write:$('m_write').value,beats:$('m_write').value,score:$('m_score').value,compare:$('m_score').value,continuity:$('m_score').value}});$('setmsg').textContent='Saved to config.json';checkReadiness();setTimeout(()=>$('setmsg').textContent='',1500)}catch(e){$('setmsg').textContent=e.message}};
+$('retention-prune').onclick=async()=>{const days=+$('reject_retention_days').value,msg=$('retention-msg');
+ if(!days){msg.textContent='Choose a number of days first. "Forever" keeps every rejected draft.';return}
+ try{const d=await api('/api/admin/retention?days='+days);if(!d.eligible){msg.textContent=`No rejected drafts are older than ${days} days.`;return}
+  if(!confirm(`Remove ${d.eligible} rejected draft${d.eligible===1?'':'s'} older than ${days} days? A database backup is saved first. Approved stories are not touched.`))return;
+  const r=await api('/api/admin/prune',{days});msg.textContent=`Removed ${r.removed} rejected draft${r.removed===1?'':'s'}. Backup: ${r.backup}`;if(cur==='library')loadStories()}catch(e){msg.textContent=e.message}};
+$('ssave').onclick=async()=>{try{await api('/api/settings',{local:localSettings(),local_models:localTaskModels(),narration:narrationSettings(),backend:$('backend').value,reject_retention_days:+$('reject_retention_days').value,pass_mean:$('pass_mean').value,workers:$('workers_s').value,premise_sim:$('premise_sim').value,samples_per_prompt:$('samples_per_prompt').value,pairwise_rounds:$('pairwise_rounds').value,pairwise_min_wins:$('pairwise_min_wins').value,continuity:$('continuity').checked,engagement:$('engagement').checked,comment_bait:$('comment_bait').checked,models:{write:$('m_write').value,beats:$('m_write').value,score:$('m_score').value,compare:$('m_score').value,continuity:$('m_score').value}});$('setmsg').textContent='Saved to config.json';checkReadiness();setTimeout(()=>$('setmsg').textContent='',1500)}catch(e){$('setmsg').textContent=e.message}};
 function iwords(){const n=($('ititle').value+' '+$('ibody').value).trim().split(/\s+/).filter(Boolean).length;$('iwords').textContent=n?`${n} words, about ${(n/wpm).toFixed(1)} min read aloud`+(n/wpm>2.95&&$('imode').value==='single'&&!$('iextraspeed').checked?' · full-length video; no extra speed-up':''):''}
 $('ibody').oninput=iwords;$('ititle').oninput=iwords;
 $('ifile').onchange=async()=>{const f=$('ifile').files[0];if(!f)return;const t=(await f.text()).trim();const i=t.indexOf('\n');

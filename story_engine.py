@@ -115,6 +115,8 @@ NGRAM_OVERLAP_MAX = 0.10  # reject if this fraction of a story's phrases is copi
 NGRAM_COMMON_DF = 3       # phrases found in more than this many stories are stock phrases and are ignored
 RECENT_PREMISES_IN_PROMPT = 40
 PREMISE_BATCH_MAX = 10    # premises requested per call, however large --count is
+# Rejected drafts older than this many days are removed after each job. 0 keeps them forever.
+REJECT_RETENTION_DAYS = int(os.environ.get("STORY_REJECT_RETENTION_DAYS") or app_config.DEFAULTS.get("reject_retention_days", 0))
 PASS_MEAN = float(os.environ.get("STORY_PASS_MEAN") or app_config.DEFAULTS.get("pass_mean", 7.0))           # mean rubric score needed
 PASS_MIN = 5              # no single score may be below this
 PAIRWISE_ROUNDS = int(os.environ.get("STORY_PAIRWISE_ROUNDS", "2"))      # head-to-head judgings vs your samples (0 = off)
