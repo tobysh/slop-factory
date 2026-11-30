@@ -260,11 +260,15 @@ HEADLINES = {
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
 # Kept short: the headline is read aloud first and eats into the three-minute budget.
-DEFAULT_HEADLINE = ("a viral-post style headline, 12-22 words, Title Case, first person. Lead with the most shocking "
-                    "fact or consequence, include one specific detail (a number, a time, an exact phrase) and make the "
-                    "stakes clear, teasing the payoff without giving it away. Bold, never vague, and it must be "
-                    "something the story really delivers (e.g. 'My Boss Fired Me In Front Of Everyone. Forty Minutes "
-                    "Later, The Entire Board Was Asking For Me.')")
+DEFAULT_HEADLINE = ("an open question to a story forum, 10-20 words, Title Case, ending in a question mark, that the "
+                    "story answers in the first person. Ask for the most shocking, specific experience (a number, a "
+                    "place, an exact situation), so the question itself is a bold hook and teases the payoff without "
+                    "giving it away. Never vague, and the story must really deliver what the question asks "
+                    "(e.g. 'What Is The Pettiest Revenge You Ever Pulled On A Boss Who Took Credit For Your Work?' "
+                    "or 'Who Else Has Been Blackmailed At A Wedding And Turned It Around?')")
+HEADLINES["aita"] = ("a question to the forum, 10-20 words, Title Case, ending in a question mark, asking whether "
+                     "the narrator was wrong, with the outrageous specific fact first and without spelling out the acronym "
+                     "(e.g. 'Was I Wrong To Tell My Sister Her Bridesmaids Could Not Wear White?')")
 
 SAFETY_RULES = (
     "All characters and events are fictional. No identifiable real people, real tragedies or real brands as villains. "
@@ -1383,8 +1387,8 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
         "dramatise with scenes, dialogue and concrete detail. " + ("Land the final unsettling image in the last paragraph; do not explain or resolve it." if genre == "horror" else "Resolve the twist and leave room for a brief aftermath before the final line.")
         if words > SHORT_FORM_MAX_WORDS
         else "This is a vertical short-form video and viewers swipe away within seconds. The headline is "
-             "shown on screen and read aloud first, so the body must NOT repeat it: the first sentence jumps "
-             "straight into the action (twelve words or fewer). No scene-setting preamble. Every paragraph "
+             "shown on screen and read aloud first as a question, so the body is the answer: never repeat or restate "
+             "the question, and the first sentence jumps straight into the action (twelve words or fewer). No scene-setting preamble. Every paragraph "
              "adds a new development or raises the stakes. "
              + (horror_seeds.ENDING_RULE if genre == "horror" else
                 "Resolve the twist and show a brief, concrete aftermath before the final line, "

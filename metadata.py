@@ -135,6 +135,7 @@ Rules for the title:
 - Bold and sensational: lead with the most shocking fact or the highest stakes, with one concrete detail (a
   number, a time, an exact phrase) and a curiosity gap. It must be something the story really delivers, never
   a lie or a bait-and-switch, and never graphic. Do not give away the ending.
+- If the headline is a question, keep the title a question too, for the same story.
 - Plain words, no emojis, no ALL CAPS, no hashtags, no 'Part 1'. Do not say the story is true, real or
   something that happened, and do not ask people to like, share or subscribe.
 - No real people or brands.
