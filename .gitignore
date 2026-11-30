@@ -12,3 +12,5 @@ stories.db
 stories.db-*
 secrets/
 backups/
+# Per-job web UI logs
+logs/

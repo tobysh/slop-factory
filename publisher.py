@@ -93,10 +93,11 @@ def sync_queue(con, require_review=True, video_dir=None):
     """Queue every rendered video that has its metadata file. Returns the ids added."""
     video_dir = Path(video_dir or os.environ.get("VIDEO_OUT", ROOT / "videos"))
     added = []
+    mp4s, metas = naming.index(video_dir, ".mp4"), naming.index(video_dir, ".json")  # one scan each, not one per video
     for sid, in con.execute("SELECT story_id FROM videos ORDER BY story_id").fetchall():
         if con.execute("SELECT 1 FROM uploads WHERE story_id=? AND platform=?", (sid, PLATFORM)).fetchone():
             continue
-        if not naming.find(video_dir, sid, ".mp4") or not naming.find(video_dir, sid, ".json"):
+        if sid not in mp4s or sid not in metas:
             continue
         con.execute("INSERT INTO uploads (story_id, platform, status, queued) VALUES (?,?,?,?)",
                     (sid, PLATFORM, "approved" if not require_review else "review", time.time()))

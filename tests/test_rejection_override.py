@@ -80,7 +80,7 @@ class OverrideTests(unittest.TestCase):
             self.assertIn('error', self.post('/api/story/render', {'id': 1}))
             start.assert_not_called()
             self.assertEqual(self.post('/api/story/override', {'id': 1}), {'ok': True})
-            self.assertEqual(self.post('/api/story/render', {'id': 1}), {'ok': True})
+            self.assertTrue(self.post('/api/story/render', {'id': 1})['ok'])
             self.assertEqual(start.call_args.kwargs['video_ids'], [1])
 
     def test_early_rejection_without_embedding_can_be_approved(self):

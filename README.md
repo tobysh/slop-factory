@@ -15,6 +15,11 @@ Press Ctrl+C in the launch terminal to stop the app and any Ollama server it
 started. Options such as `./start.sh --port 9000 --no-browser` are supported.
 You can also run `.venv/bin/python webui.py` directly without starting services.
 
+Jobs started while another is running wait in a queue on the Generate tab (Stop ends the
+running job and clears the queue). Each job's output is also saved to `logs/` (the newest 30
+are kept; set `JOB_LOG_DIR` to move them). The Library pages through stories 50 at a time,
+with search, genre and video filters, and sortable columns.
+
 The Generate tab includes a readiness panel for the story backend, narration,
 renderer, footage, and optional caption/card dependencies. It shows fixes for
 missing components. Click **Check again** after installing something; saving
@@ -197,6 +202,10 @@ for those use the finished `videos/NNNNN.mp4` and its `.json` (title, descriptio
 .venv/bin/python publisher.py approve 201 202   # or --all; `skip 195` to never upload one
 .venv/bin/python publisher.py run          # upload approved videos that are due (--dry-run to preview)
 ```
+
+The web UI's **Publish** tab shows the same queue: approve, skip or retry videos, approve
+everything waiting, and start an upload (or a dry run). Signing in still uses
+`publisher.py auth youtube` once.
 
 `scripts/daily.sh` does the whole pass (write, render, queue, upload), and
 `scripts/systemd/` has a user timer that runs it daily; see the comments in the service file.

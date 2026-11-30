@@ -41,7 +41,7 @@ class ImportOptionsTests(unittest.TestCase):
         before=dict(webui.JOB)
         try:
             with patch.object(vs,'main') as render:
-                webui.job_main('',0,0,1,True,'vertical',video_ids=[42],fit_to_short=False)
+                webui.job_main({'kind':'render','id':1,'label':'Render','render':True,'fmt':'vertical','video_ids':[42],'fit_to_short':False})
             self.assertEqual(render.call_args.args[0],['--id','42','--format','vertical','--max-seconds','0'])
         finally:
             webui.JOB.clear();webui.JOB.update(before)
