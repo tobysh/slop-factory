@@ -11,6 +11,11 @@ import story_engine as se
 
 
 class DropRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(se, "MAX_PARTS", 1)   # these cover the single-video limit
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_short_prompt_never_exceeds_acceptance_ceiling(self):
         with patch.object(se, 'BACKEND', 'local'), patch.object(se, 'WPM', 200), patch.object(se, 'LOCAL_WORD_OVERSHOOT', 1.0):
             self.assertEqual(se.prompt_words(540), 540)

@@ -103,6 +103,7 @@ class RepairRouteTests(unittest.TestCase):
             stack.enter_context(patch.object(se, "load_samples", return_value=[]))
             writer = stack.enter_context(patch.object(se, "write_story", side_effect=drafts))
             repair = stack.enter_context(patch.object(se, "repair_story", return_value=repaired))
+            stack.enter_context(patch.object(se, "repair_hook", repair))   # hook repairs share the mock
             stack.enter_context(patch.object(se, "check_continuity", return_value=[]))
             stack.enter_context(patch.object(se, "score_story", return_value=good))
             stack.enter_context(patch.object(se.random, "random", return_value=0.9))
@@ -137,3 +138,22 @@ class RepairRouteTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RepairHookTests(unittest.TestCase):
+    BODY = "Jorey slammed his palm on my desk. He shouted that I was fired. " + " ".join(["word"] * 100) + "."
+
+    def test_opening_is_replaced_and_rest_kept(self):
+        story = {"title": "T", "body": self.BODY}
+        with patch.object(se, "ask_json", side_effect=lambda *a, **k: k["validate"] and {"opening": "The recording started playing in front of everyone. Jorey went white."} ) as ask:
+            ask.side_effect = lambda *a, **k: {"opening": "The recording started playing in front of everyone. Jorey went white."}
+            result = se.repair_hook("revenge", story, 180, "Opening is scene-setting.", "Recording plays")
+        self.assertTrue(result["body"].startswith("The recording started playing"))
+        self.assertIn("word word", result["body"])
+        self.assertNotIn("slammed", result["body"])
+
+    def test_weak_replacement_is_rejected(self):
+        story = {"title": "T", "body": self.BODY}
+        with patch.object(se, "ask_json", side_effect=lambda *a, **k: {"opening": "So, let me tell you what happened."}):
+            with self.assertRaises(ValueError):
+                se.repair_hook("revenge", story, 180, "weak")

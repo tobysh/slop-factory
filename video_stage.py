@@ -999,8 +999,23 @@ def make_teaser(sid, genre, title, args, audio, words, segs, enc_args, work, spe
     return out, cutoff, total
 
 
-def split_ranges(words, start, end, part_seconds, title_seconds, overlap=10.0):
-    """Word-aligned source ranges, including title and end-caption time in the limit."""
+SENTENCE_END = re.compile(r"[.!?][\"'\u201d\u2019)]*$")
+
+
+def auto_part_seconds(duration_seconds, headline_seconds, max_parts=3, limit=176.0, overlap=10.0):
+    """Part length that splits a too-long story into the fewest even parts (0 if it needs more than max_parts)."""
+    capacity = limit - headline_seconds - 3.0
+    for n in range(2, max(2, max_parts) + 1):
+        if n * capacity - (n - 1) * overlap >= duration_seconds:
+            share = (duration_seconds + (n - 1) * overlap) / n
+            return min(limit, share + headline_seconds + 3.0 + 12.0)  # slack so cuts can wait for a sentence end
+    return 0.0
+
+
+def split_ranges(words, start, end, part_seconds, title_seconds, overlap=10.0, snap=False):
+    """Word-aligned source ranges, including title and end-caption time in the limit.
+
+    With snap, each cut waits for the end of a sentence in the last 45% of the part, so a part never stops mid-sentence."""
     capacity = part_seconds - title_seconds - 3.0
     if capacity <= overlap + 5:
         raise ValueError("Part length must leave room for the title, ten-second overlap and ending.")
@@ -1009,6 +1024,10 @@ def split_ranges(words, start, end, part_seconds, title_seconds, overlap=10.0):
         budget = min(end, start + capacity)
         candidates = [b for _, a, b in words if a >= start and b <= budget]
         stop = end if end <= budget else max(candidates, default=start)
+        if snap and stop < end:
+            ends = [b for w, a, b in words if a >= start and b <= budget and SENTENCE_END.search(w)
+                    and b >= start + capacity * 0.55]
+            stop = max(ends, default=stop)
         if stop <= start or (stop < end and stop <= start + overlap):
             raise ValueError("Word timings do not allow the story to be split at this part length.")
         ranges.append((start, stop))
@@ -1053,7 +1072,10 @@ def make_series(sid, genre, title, body, imported, args, audio, words, source_st
     part_seconds = args.split_minutes * 60
     if args.format == "vertical":
         part_seconds = min(part_seconds, 179.0)
-    ranges = split_ranges(words, source_start, source_end, part_seconds, headline_seconds)
+    snap = getattr(args, "auto_series", False)
+    ranges = split_ranges(words, source_start, source_end, part_seconds, headline_seconds, snap=snap)
+    if snap and len(ranges) > se.MAX_PARTS:   # snapping to sentence ends made one part too many: cut by length instead
+        ranges = split_ranges(words, source_start, source_end, part_seconds, headline_seconds)
     music = rng.choice(music_files) if music_files else None
     card = make_card(title, W, args.card_name, work / "series-card.png") if args.card == "post" else None
     outputs = []
@@ -1151,6 +1173,14 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         dur = duration(audio)
         if paired and dur < 180:
             raise ValueError("Paired YouTube mode needs a full story longer than three minutes.")
+        if (isinstance(meta_scores, dict) and meta_scores.get("series") and not imported and not paired
+                and getattr(args, "auto_split", True) and args.format == "vertical" and not getattr(args, "split_minutes", 0)
+                and dur + TAIL_SECONDS > (args.max_seconds or 178.0) * se.SHORT_FORM_SPEEDUP):
+            part_seconds = auto_part_seconds(dur + TAIL_SECONDS, 5.0, se.MAX_PARTS)
+            if part_seconds:
+                args = copy.copy(args)   # this story only: the rest of the batch keeps its settings
+                args.split_minutes, args.auto_series = part_seconds / 60, True
+                print(f"  {dur:.0f}s is too long for one Short: splitting into a series of parts")
         limit = args.max_seconds if args.format == "vertical" and not getattr(args, "split_minutes", 0) else 0
         long_vertical = False
         if limit and dur + TAIL_SECONDS > limit * (1 + MAX_SPEEDUP_PCT / 100):
@@ -1340,6 +1370,8 @@ def main(argv=None):
     ap.add_argument("--card", choices=["post", "text", "off"], default=APPEARANCE["card"],
                     help="opening headline card: post (social-post style), text (box at the top), off")
     ap.add_argument("--card-name", default=APPEARANCE["card_name"], help="channel name shown on the post card")
+    ap.add_argument("--no-auto-split", dest="auto_split", action="store_false",
+                    help="do not split stories the writer flagged as a series into parts when they are too long for one Short")
     ap.add_argument("--max-seconds", type=float, default=178.0,
                     help="vertical: speed the voice up to keep videos under this (0 = off)")
     ap.add_argument("--whisper-model", default="small.en")

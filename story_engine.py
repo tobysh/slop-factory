@@ -120,6 +120,9 @@ RECENT_PREMISES_IN_PROMPT = 40
 PREMISE_BATCH_MAX = 10    # premises requested per call, however large --count is
 PASS_MEAN = float(os.environ.get("STORY_PASS_MEAN") or app_config.DEFAULTS.get("pass_mean", 7.0))           # mean rubric score needed
 PASS_MIN = 5              # no single score may be below this
+# Local models get more drafts and repairs, but the same quality bar.
+LOCAL_EXTRA_DRAFTS = 2
+LOCAL_REPAIR_LIMIT = 2    # times each kind of targeted repair may be used per story
 PAIRWISE_ROUNDS = int(os.environ.get("STORY_PAIRWISE_ROUNDS", "2"))      # head-to-head judgings vs your samples (0 = off)
 PAIRWISE_MIN_WINS = int(os.environ.get("STORY_PAIRWISE_MIN_WINS", "1"))  # wins needed out of those rounds
 MAX_REWRITES = 2          # so up to three drafts per premise
@@ -191,6 +194,10 @@ LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.0"))  # 
 CLAUDE_WORD_FACTOR = float(os.environ.get("STORY_CLAUDE_LENGTH_FACTOR", "0.88"))
 # The video stage speeds narration up to fit under the Shorts limit; a slight speed-up is inaudible, so accept it.
 SHORT_FORM_SPEEDUP = float(os.environ.get("STORY_SHORT_SPEEDUP", "1.10"))
+# A draft too long for one Short is accepted as a series: the video stage splits it into 2..MAX_PARTS videos.
+MAX_PARTS = max(1, int(os.environ.get("STORY_MAX_PARTS", "3")))   # 1 = never split, reject long drafts
+SERIES_MAX_SHARE = 2.0     # ...but never more than this multiple of the target words
+SERIES_OVERLAP_SECONDS = 10.0   # each part repeats this much of the previous one
 LENGTH_REPAIR_SLACK = 0.30  # drafts this close to the accepted range are edited to length instead of rewritten
 LONG_FORM_WORDS = 300     # above this, plan beats first
 DEFAULT_MINUTES = float(os.environ.get("STORY_MINUTES", "2.7"))  # story body; with the headline read first this
@@ -833,6 +840,32 @@ def max_sim(vec, others) -> float:
 
 
 # ----------------------------------------------------------------- stages
+PREMISE_SETTINGS = ["a wedding", "a hospital ward", "a family funeral", "a small-town school board", "a restaurant kitchen",
+    "a long-haul flight", "a landlord's building", "a high-school reunion", "a gym", "a neighbourhood association",
+    "a start-up office", "a ferry", "a church fundraiser", "a bakery", "a used-car lot", "a university lab",
+    "a camping trip", "a co-working space", "an apartment lift", "a family holiday dinner", "a thrift shop",
+    "a youth football club", "a dog park", "a shared flat", "a call centre", "a farmers' market"]
+PREMISE_ANTAGONISTS = ["the narrator's sibling", "a new stepparent", "a best friend", "a manager who takes credit",
+    "a neighbour with a petty feud", "an in-law", "an ex-partner", "a roommate", "a rival coworker", "a smug cousin",
+    "a self-appointed rule enforcer", "a customer who lies", "a landlord", "a teammate", "a former mentor"]
+PREMISE_MOVES = ["a public humiliation", "a stolen idea or credit", "a lie that spreads", "a broken promise",
+    "an unfair accusation", "a betrayal of trust", "being locked out or excluded", "a cruel prank",
+    "sabotage of something the narrator built", "a disinherited or ignored person", "a rule bent for favourites"]
+PREMISE_BANNED = ("Do NOT build a premise around a demanded fee, surcharge, permit, deposit, ransom or hostage-for-money "
+                  "scheme: the library is full of those.")
+
+
+def variety_seeds(genre, n):
+    """Give each premise its own setting, antagonist and wrong done to the narrator, chosen in code.
+
+    A small local model otherwise repeats whichever template it used last."""
+    if genre not in ("revenge", "aita", "mystery"):
+        return ""
+    lines = [f"{i}. setting: {random.choice(PREMISE_SETTINGS)}; antagonist: {random.choice(PREMISE_ANTAGONISTS)}; "
+             f"the wrong done: {random.choice(PREMISE_MOVES)}" for i in range(1, n + 1)]
+    return "Build premise number i from its own constraints:\n" + "\n".join(lines) + "\n" + PREMISE_BANNED
+
+
 def propose_premises(genre: str, n: int, avoid: list[str]):
     """Returns (valid premises, number of malformed entries that were skipped)."""
     if genre == "horror":
@@ -842,7 +875,8 @@ def propose_premises(genre: str, n: int, avoid: list[str]):
                          f"{horror_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.\n"
                          f"{horror_seeds.PREMISE_NOTE}")
     else:
-        premise_focus = "Propose premises with room for a confrontation and escalating consequences."
+        premise_focus = ("Propose premises with room for a confrontation and escalating consequences.\n"
+                         + variety_seeds(genre, n))
     avoid_txt = "\n".join(f"- {a}" for a in avoid) or "(none yet)"
     system = "You are a creative writer's idea generator. Reply with JSON only."
     user = f"""Propose {n} distinct story premises for this format:
@@ -1078,9 +1112,28 @@ def beat_ranges(beats: str, parts: int):
     return [(nums[bounds[i]], nums[bounds[i + 1] - 1]) for i in range(parts)]
 
 
+_local_ratios = []   # recent (words written / words asked for) from local first drafts
+
+
+def note_local_length(asked, written):
+    """Remember how far the local writer overshoots so later prompts can ask for less."""
+    if backend_for_stage("write") == "local" and asked > 0 and written > 0:
+        _local_ratios.append(written / asked)
+        del _local_ratios[:-12]
+
+
+def local_length_correction():
+    """Ask for less when the local writer keeps running long; never ask for more than the base target."""
+    if len(_local_ratios) < 3:
+        return 1.0
+    ordered = sorted(_local_ratios)
+    return min(1.0, max(0.5, 1 / ordered[len(ordered) // 2]))
+
+
 def prompt_words(words):
     """Apply backend length adjustments without asking short drafts to exceed accepted limits."""
-    factor = LOCAL_WORD_OVERSHOOT if backend_for_stage("write") == "local" else CLAUDE_WORD_FACTOR
+    local = backend_for_stage("write") == "local"
+    factor = LOCAL_WORD_OVERSHOOT * local_length_correction() if local else CLAUDE_WORD_FACTOR
     target = round(words * factor)
     if words <= SHORT_FORM_MAX_WORDS:
         lo, hi = length_bounds(words)
@@ -1092,6 +1145,27 @@ def spoken_seconds(title, body):
     return (len(str(title).split()) + len(body.split())) / WPM * 60 + VIDEO_TAIL_SECONDS
 
 
+def single_video_max(words, title=""):
+    """Most body words that still fit one Short (the old upper bound)."""
+    t = len(str(title).split())
+    return min(math.floor((SHORT_FORM_SECONDS[1] * SHORT_FORM_SPEEDUP - VIDEO_TAIL_SECONDS) * WPM / 60) - t,
+               math.floor(words * SHORT_FORM_TARGET_SHARE[1]))
+
+
+def series_max(words, title=""):
+    """Most body words accepted when the story may be split across up to MAX_PARTS videos."""
+    if MAX_PARTS <= 1:
+        return 0
+    t = len(str(title).split())
+    seconds = MAX_PARTS * SHORT_FORM_SECONDS[1] - (MAX_PARTS - 1) * SERIES_OVERLAP_SECONDS - MAX_PARTS * 6
+    return min(math.floor(seconds * WPM / 60) - t, math.floor(words * SERIES_MAX_SHARE))
+
+
+def needs_series(words, title, body):
+    """True when an accepted short-form draft is too long for a single video."""
+    return words <= SHORT_FORM_MAX_WORDS and len(body.split()) > single_video_max(words, title)
+
+
 def length_bounds(words, title=""):
     """(min, max) body words accepted for a target: by spoken time for short-form, else +/- LENGTH_TOLERANCE."""
     if words <= SHORT_FORM_MAX_WORDS:
@@ -1099,8 +1173,7 @@ def length_bounds(words, title=""):
         lo, hi = SHORT_FORM_SECONDS
         # Platform limits are hard bounds; the target still matters so a 1.5 min request is not a 3 min video.
         return (max(math.ceil((lo - VIDEO_TAIL_SECONDS) * WPM / 60) - t, math.ceil(words * SHORT_FORM_TARGET_SHARE[0])),
-                min(math.floor((hi * SHORT_FORM_SPEEDUP - VIDEO_TAIL_SECONDS) * WPM / 60) - t,
-                    math.floor(words * SHORT_FORM_TARGET_SHARE[1])))
+                max(single_video_max(words, title), series_max(words, title)))
     return math.ceil(words * (1 - LENGTH_TOLERANCE)), math.floor(words * (1 + LENGTH_TOLERANCE))
 
 
@@ -1119,8 +1192,8 @@ def local_length_plan(words):
     paragraphs = max(2, round(words / 75))
     return (f"\nLength plan: write about {paragraphs} developed paragraphs, averaging "
             f"{round(words / paragraphs)} words each, for {words} BODY words total. "
-            "The headline does not count. Allocate space to action, dialogue, escalation and consequences; "
-            "do not compress the story into a synopsis.\n")
+            "The headline does not count. Spend the words on action, dialogue, escalation and consequences, "
+            "and stop at the word total: going over the limit gets the draft rejected.\n")
 
 
 def expand_local_draft(story, words, context, schema):
@@ -1343,6 +1416,8 @@ Rules:
 Return JSON: {{"title": "the headline", "body": "the story text, not repeating the headline"{bait_json}}}"""
     story = ask_json(system, user, STORY_SCHEMA, EFFORT["write"], max_tokens=max(MAX_TOKENS, int(words * 8)), model=MODELS["write"], stage="write",
                      validate=lambda d: need_text(d, "title", "body"))
+    if not previous:
+        note_local_length(prompt_words(words), len(story["body"].split()))
     story = expand_local_draft(story, words, user, STORY_SCHEMA)
     return {"title": story["title"].strip(), "body": story["body"].strip(), "comment_bait": bait_list(story), "character_names": list(premise["character_names"])}
 
@@ -1392,6 +1467,21 @@ def hook_only_failure(scores):
     return n["hook"] < PASS_MEAN and all(n[k] >= PASS_MEAN for k in keys if k != "hook")
 
 
+def hook_fixable(scores):
+    """The opening is the problem: no other score is below the minimum, and a strong hook (8) would pass the draft.
+
+    The repaired draft is rescored against the normal thresholds, so this only decides whether an opening-only edit
+    is worth trying before a full rewrite."""
+    n = normalise_scores(scores)
+    keys = SCORE_KEYS + (["structure"] if "structure" in n else [])
+    if not n["policy_ok"] or any(n[k] is None for k in keys):
+        return False
+    if n["hook"] >= PASS_MEAN or any(n[k] < PASS_MIN for k in keys if k != "hook"):
+        return False
+    values = [8 if k == "hook" else n[k] for k in keys]
+    return sum(values) / len(values) >= PASS_MEAN
+
+
 def worth_repairing(scores):
     """Reserve small edits for complete, near-passing scores with few weak areas."""
     values = [to_score(scores.get(key)) for key in SCORE_KEYS + (["structure"] if "structure" in scores else [])]
@@ -1434,7 +1524,7 @@ def shorten_story(genre, story, words):
             right = spans[i][0]  # include the separator following the deleted sentence
             body = body[:left] + body[right:]
         if not length_ok(words, story["title"], body):
-            raise ValueError("Selected deletions do not meet the accepted length")
+            raise ValueError(f"Those deletions leave {len(body.split())} words, outside the accepted length of {lo}-{hi} words")
         return dict(story, body=body)
 
     prompt = (f"Shorten this {genre} story by deleting redundant sentences only. It has {current} body words; "
@@ -1444,8 +1534,44 @@ def shorten_story(genre, story, words):
               "Never delete the first or last sentence.\n" + bait_note(story)
               + f"TITLE: {story['title']}\n{numbered}")
     data = ask_json("You are a precise story editor. Reply with sentence IDs only in JSON.", prompt,
-                    schema, EFFORT["write"], max_tokens=512, tries=1, model=MODELS["write"],
+                    schema, EFFORT["write"], max_tokens=512, tries=3, model=MODELS["write"],
                     stage="repair", validate=apply)
+    return apply(data)
+
+
+def repair_hook(genre, story, words, feedback, premise_hook=""):
+    """Rebuild only the opening as a cold open. The writer tends to hand back the same scene-setting opening
+    when asked to fix it, so this asks for the opening alone, from the story's most shocking moment."""
+    spans = repair_units(story["body"])
+    n = min(3, len(spans) - 1)
+    if n < 1:
+        raise ValueError("Story too short for an opening repair")
+    old = story["body"][spans[0][0]:spans[n - 1][1]]
+    rest = story["body"][spans[n - 1][1]:]
+    schema = {"type": "object", "properties": {"opening": {"type": "string"}}, "required": ["opening"],
+              "additionalProperties": False}
+
+    def apply(data):
+        opening = " ".join(str((data or {}).get("opening", "")).split())
+        if not opening or opening == " ".join(old.split()) or len(opening.split()) > 90:
+            raise ValueError("Give a changed opening of at most 90 words")
+        problem = hook_problem(opening, genre)
+        if problem:
+            raise ValueError(problem)
+        return dict(story, body=opening + rest)
+
+    user = (f"Rewrite the opening of this {genre} story as a cold open for a narrated short video.\n"
+            "Start on the single most shocking, specific moment the story delivers later (the confrontation, the "
+            "reveal, the moment of highest tension), as ONE plain sentence of twelve words or fewer. Then one or two "
+            "sentences that raise the stakes and lead into the story below, which continues unchanged. Be honest: "
+            "promise only what the story delivers. Never open with a scene description, weather, a name or age, "
+            "or a summary.\n"
+            + (f"A suggested cold-open idea from the planning stage: {premise_hook}\n" if premise_hook else "")
+            + f"Editor feedback: {feedback}\n"
+            f"CURRENT OPENING (replace this): {old}\nTHE STORY CONTINUES WITH: {rest[:700]}\n"
+            'Return JSON: {"opening": "the replacement opening only"}')
+    data = ask_json("You write scroll-stopping story openings. Reply with JSON only.", user, schema,
+                    EFFORT["write"], max_tokens=512, tries=3, model=MODELS["write"], stage="repair", validate=apply)
     return apply(data)
 
 
@@ -1505,7 +1631,7 @@ def repair_story(genre, story, words, feedback, allow_none=False, shorten=False)
             + (character_names.prompt(story["character_names"]) if story.get("character_names") else "")
             + f"Editor feedback: {feedback}\nTITLE [1]: {story['title']}\nBODY:\n{numbered}")
     data = ask_json("You are a careful copy editor. Reply with compact JSON only, without commentary.", user, schema,
-                    EFFORT["write"], max_tokens=2048, tries=1, model=MODELS["write"], stage="repair", validate=apply)
+                    EFFORT["write"], max_tokens=2048, tries=2, model=MODELS["write"], stage="repair", validate=apply)
     return apply(data)
 
 
@@ -1607,6 +1733,8 @@ def score_failure_reason(scores):
 def judge_vs_sample(genre: str, story: dict, sample: str):
     """Head-to-head: does the new story beat one of your samples? Order is randomised to avoid position bias."""
     cand_first = random.random() < 0.5
+    # Compare like with like: a 450-word story against the first stretch of a 6,000-word sample, not all of it.
+    sample = sample_excerpt(sample, max(SAMPLE_WORDS, len(story["body"].split())))
     a, b = (story["body"], sample) if cand_first else (sample, story["body"])
     system = "You are a tough, honest editor choosing stories for a narrated story channel. Reply with JSON only."
     criteria = (horror_seeds.JUDGE_NOTE if genre == "horror" else
@@ -1776,7 +1904,9 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     stats = Counter()
     state = {"streak": 0}  # consecutive API/network failures
     samples = load_samples(genre)
-    style_samples = [sample for sample in samples if len(sample.split()) <= max(250, words * 1.25)]
+    # Samples go into the prompt as excerpts (sample_excerpt), so long ones are fine; filtering them out left
+    # revenge and horror, whose samples are 1,700-6,800 words, with no style examples at all.
+    style_samples = list(samples)
     if backend_for_stage("write") == "local":
         style_samples = pick_samples(style_samples, 1)
     sample_embs = [emb.embed(t) for t in samples]
@@ -1826,13 +1956,16 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             recent_names.update(p["character_names"])
         story, notes = None, ""
         rejection_history = []
-        repair_pending, repair_used = False, set()
+        repair_pending, repair_used = False, []
+        repair_limit = LOCAL_REPAIR_LIMIT if BACKEND in ("local", "hybrid") else 1
         wild = COMMENT_BAIT and random.random() < WILD_BAIT_CHANCE   # one decision per story, kept across rewrites
         if wild:
             print("[note] This story gets a wild comment-bait detail")
         repair_kind = ""          # what the pending repair fixes: "length", "hook", "continuity", "score" or "score_hook"
         skip_continuity = False   # the writer already reviewed this draft's continuity report
         max_drafts = (MAX_REWRITES_LONG if words > PART_WORDS * 1.5 else MAX_REWRITES) + 1
+        if BACKEND in ("local", "hybrid") and words <= PART_WORDS * 1.5:
+            max_drafts += LOCAL_EXTRA_DRAFTS
 
         def explain_rejection(reason, detail):
             rejection_history.append((reason, detail))
@@ -1849,12 +1982,15 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if STOP.is_set():
                 return False
             if repair_pending:
-                repair_used.add(repair_kind)
+                repair_used.append(repair_kind)
                 repair_pending, skip_continuity = False, False
                 print(f"[repair] Applying small edits | draft {draft}/{max_drafts}")
                 try:
-                    story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity",
-                                         shorten=repair_kind == "length" and len(story["body"].split()) > length_bounds(words, story["title"])[1])
+                    if repair_kind in ("hook", "score_hook"):
+                        story = repair_hook(genre, story, words, notes, p.get("hook", ""))
+                    else:
+                        story = repair_story(genre, story, words, notes, allow_none=repair_kind == "continuity",
+                                             shorten=repair_kind == "length" and len(story["body"].split()) > length_bounds(words, story["title"])[1])
                     # A continuity verdict or an opening-only edit of a draft that already passed continuity needs no recheck.
                     skip_continuity = repair_kind in ("continuity", "score_hook")
                 except (LLMError, ValueError) as exc:
@@ -1881,8 +2017,9 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 notes = (f"Draft is {wc} words ({spoken}), i.e. body of {lo}-{hi} words: "
                          f"{direction}: {change}. Keep everything that works.")
                 # Close misses are edited to length; rewriting from scratch rarely lands nearer.
-                repair_pending = ("length" not in repair_used and draft < max_drafts
-                                  and lo * (1 - LENGTH_REPAIR_SLACK) <= wc <= hi * (1 + LENGTH_REPAIR_SLACK))
+                slack = LENGTH_REPAIR_SLACK * (2 if BACKEND in ("local", "hybrid") else 1)
+                repair_pending = (repair_used.count("length") < repair_limit and draft < max_drafts
+                                  and lo * (1 - slack) <= wc <= hi * (1 + slack))
                 repair_kind = "length"
                 reject("wrong_length", p, p_vec, story, feedback=notes)
                 explain_rejection("wrong_length", notes)
@@ -1892,7 +2029,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if weak:
                 notes = weak + " " + HOOK_FIX
                 # A one-sentence edit is far cheaper than a rewrite, so it gets the repair when it is still available.
-                repair_pending = "hook" not in repair_used and draft < max_drafts
+                repair_pending = repair_used.count("hook") < repair_limit and draft < max_drafts
                 repair_kind = "hook"
                 reject("weak_hook", p, p_vec, story, feedback=notes)
                 explain_rejection("weak_hook", notes)
@@ -1912,7 +2049,7 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 issues = check_continuity(story, genre)
                 if issues:
                     notes = "Fix these continuity errors and keep everything else that works: " + " ".join(issues)
-                    repair_pending, repair_kind = "continuity" not in repair_used and draft < max_drafts, "continuity"
+                    repair_pending, repair_kind = repair_used.count("continuity") < repair_limit and draft < max_drafts, "continuity"
                     reject("continuity", p, p_vec, story, {"continuity_issues": issues}, s_vec, feedback=notes)
                     explain_rejection("continuity", notes)
                     continue
@@ -1922,12 +2059,13 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
             if not passes(scores):
                 detail = score_failure_reason(scores)
                 notes = detail
-                if hook_only_failure(scores) and "score_hook" not in repair_used and draft < max_drafts:
-                    notes = ("Only the opening is weak; every other score passes. " + HOOK_FIX
+                if (hook_only_failure(scores) or hook_fixable(scores)) and repair_used.count("score_hook") < repair_limit and draft < max_drafts:
+                    notes = (("Only the opening is weak; every other score passes. " if hook_only_failure(scores)
+                              else "The opening is what holds this draft back; the rest is close. ") + HOOK_FIX
                              + (" Editor feedback: " + scores["notes"] if scores.get("notes") else ""))
                     repair_pending, repair_kind = True, "score_hook"
                 else:
-                    repair_pending = "score" not in repair_used and draft < max_drafts and worth_repairing(scores)
+                    repair_pending = repair_used.count("score") < repair_limit and draft < max_drafts and worth_repairing(scores)
                     repair_kind = "score"
                 reject("scored_too_low", p, p_vec, story, scores, s_vec, feedback=detail)
                 explain_rejection("scored_too_low", detail)
@@ -1955,6 +2093,8 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                     continue
                 if story.get("comment_bait"):
                     scores["comment_bait"] = story["comment_bait"]
+                if needs_series(words, story["title"], story["body"]):
+                    scores["series"] = True   # the video stage splits this story into parts
                 sid = save_approved(db, genre, p, story, scores, p_vec, s_vec)
                 story_embs.append(s_vec)
                 index.add(sid, story["body"])

@@ -43,6 +43,11 @@ class VerifiedIssueTests(unittest.TestCase):
 
 
 class RepairRoutingTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(se, "MAX_PARTS", 1)   # these cover the single-video limit
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def run_loop(self, drafts, continuity, repaired, scores):
         premise = {'premise': 'A locked door', 'twist': 'A second key', 'hook': ''}
         output = io.StringIO()
@@ -55,6 +60,7 @@ class RepairRoutingTests(unittest.TestCase):
             stack.enter_context(patch.object(se, 'load_samples', return_value=[]))
             writer = stack.enter_context(patch.object(se, 'write_story', side_effect=drafts))
             repair = stack.enter_context(patch.object(se, 'repair_story', return_value=repaired))
+            stack.enter_context(patch.object(se, 'repair_hook', repair))   # hook repairs share the mock
             checker = stack.enter_context(patch.object(se, 'check_continuity', side_effect=continuity))
             scorer = stack.enter_context(patch.object(se, 'score_story', **({'side_effect': scores} if isinstance(scores, list) else {'return_value': scores})))
             for name, value in [('CONTINUITY_CHECK', True), ('PASS_MIN', 5), ('PASS_MEAN', 7), ('BACKEND', 'api'),

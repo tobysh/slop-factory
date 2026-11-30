@@ -11,7 +11,7 @@ class EfficiencyTests(unittest.TestCase):
         story = {'title': 'Title', 'body': ' '.join(sentences), 'comment_bait': ['a key']}
         def ask(*args, **kwargs):
             self.assertEqual(kwargs['max_tokens'], 512)
-            self.assertEqual(kwargs['tries'], 1)
+            self.assertEqual(kwargs['tries'], 3)
             data = {'drop': [2, 3]}
             kwargs['validate'](data)
             return data

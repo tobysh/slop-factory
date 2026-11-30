@@ -51,6 +51,11 @@ class CalibrationTests(unittest.TestCase):
 
 
 class AcceptanceTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(se, "MAX_PARTS", 1)   # these cover the single-video limit
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_short_form_seconds_boundaries(self):
         with patch.object(se, 'WPM', 120):  # 2 words per second
             body = lambda n: ' '.join(['w'] * n)
@@ -71,6 +76,11 @@ class AcceptanceTests(unittest.TestCase):
 
 
 class LocalOvershootTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(se, "MAX_PARTS", 1)   # these cover the single-video limit
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_local_adjustment_is_clamped_below_short_form_limit(self):
         premise = {'premise': 'A door moves.', 'twist': 'It follows her.'}
         story = {'title': 'The Door', 'body': ' '.join(['w'] * 450), 'comment_bait': []}
