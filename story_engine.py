@@ -1664,7 +1664,7 @@ def parse_story_file(text: str):
     return title, body
 
 
-def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH):
+def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH, clean: bool = False, clean_ai: bool = True):
     """Add your own story as approved, ready for the video stage. Returns (id, list of warnings).
     It joins the duplicate checks for future AI stories, so they will not copy it."""
     if genre not in GENRES:
@@ -1672,9 +1672,14 @@ def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH):
     title, body = title.strip(), body.strip()
     if not title or len(body.split()) < 20:
         raise ValueError("A story needs a headline and at least twenty words.")
+    warnings, cleaned_notes = [], []
+    if clean:  # swap swear words and have a model soften advertiser-unfriendly passages
+        import story_cleaner
+        fixed, cleaned_notes = story_cleaner.clean_story(genre, {"title": title, "body": body}, ask=clean_ai)
+        title, body = fixed["title"].strip(), fixed["body"].strip()
+        warnings += cleaned_notes
     emb = get_embedder()
     db = open_db(db_path)
-    warnings = []
     try:
         s_vec = emb.embed(body)
         sim = max_sim(s_vec, all_story_embs(db))
@@ -1685,7 +1690,7 @@ def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH):
             warnings.append(f"About {words / WPM:.1f} minutes read aloud: longer than a three-minute Short. "
                             "Choose full length, split parts or a Short/full-video pair when rendering.")
         sid = save_approved(db, genre, {"premise": f"(your story) {title}", "twist": ""}, {"title": title, "body": body},
-                            {"source": "imported"}, emb.embed(title), s_vec)
+                            {"source": "imported", **({"cleaned": cleaned_notes} if clean else {})}, emb.embed(title), s_vec)
     finally:
         db.close()
     print(f"[ok] imported #{sid:05d} {title[:70]}")
@@ -2013,13 +2018,15 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=WORKERS, help="stories written in parallel")
     ap.add_argument("--ask-style", choices=ASK_STYLES, default=ASK_STYLE,
                     help="askreddit only: multi = several shorter answers per video, single = one long answer")
+    ap.add_argument("--clean", action="store_true",
+                    help="with --import: swap swear words and have a model soften advertiser-unfriendly passages")
     ap.add_argument("--import", dest="imports", nargs="+", metavar="FILE",
                     help="add your own stories (headline on line one, story below) instead of writing new ones")
     args = ap.parse_args()
     if args.imports:
         for f in args.imports:
             try:
-                _, warns = import_story(args.genre, *parse_story_file(Path(f).read_text(encoding="utf-8", errors="ignore")))
+                _, warns = import_story(args.genre, *parse_story_file(Path(f).read_text(encoding="utf-8", errors="ignore")), clean=args.clean)
                 for w in warns:
                     print(f"[warn] {w}")
             except (OSError, ValueError) as e:

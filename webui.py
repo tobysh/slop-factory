@@ -972,7 +972,10 @@ class Handler(BaseHTTPRequestHandler):
                 title, body = str(d.get("title") or "").strip(), str(d.get("body") or "")
                 if not title:  # allow pasting a whole file: headline on line one
                     title, body = se.parse_story_file(body)
-                sid, warn = se.import_story(d.get("genre", ""), title, body)
+                clean = d.get("clean", False)
+                if not isinstance(clean, bool):
+                    raise ValueError("Clean-up must be true or false.")
+                sid, warn = se.import_story(d.get("genre", ""), title, body, clean=clean)
                 con = db()
                 try:
                     row = con.execute("SELECT scores FROM stories WHERE id=?", (sid,)).fetchone()
@@ -1182,7 +1185,8 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
   <div class="row" style="margin-top:14px"><div><label for="imode">Video output</label><select id="imode"><option value="single">One full-length video</option><option value="split">Split into multiple videos</option><option value="pair">Full video + opening Short</option></select></div>
   <div><label for="iformat">Frame</label><select id="iformat"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
   <div id="ipartbox" class="hidden"><label for="ipartminutes">Minutes per part</label><input id="ipartminutes" type="number" min="0.5" max="40" step="0.1" value="2.9"></div></div>
-  <label class="inline-check" style="margin-top:14px"><input id="iextraspeed" type="checkbox"> Allow additional speed-up to fit a Short (single vertical video only)</label>
+  <label class="inline-check" style="margin-top:14px"><input id="iclean" type="checkbox" checked> Clean up for advertisers: swap swear words and have the model soften anything advertiser-unfriendly (adds a few seconds to a minute)</label>
+  <label class="inline-check" style="margin-top:8px"><input id="iextraspeed" type="checkbox"> Allow additional speed-up to fit a Short (single vertical video only)</label>
   <p class="dim" id="imodehint">Keeps your configured voice speed and the full story, with no time limit.</p>
   <div class="gap"><button class="btn" id="iadd">Add and render video</button><button class="btn sec" id="iaddonly">Add only</button><span id="imsg" class="dim" style="align-self:center"></span></div></details>
 <div class="library-tools"><div><label for="library-search">Find a story</label><input id="library-search" type="search" placeholder="Search titles, genres or IDs…"></div><div><label for="library-filter">Show</label><select id="library-filter"><option value="all">All stories</option><option value="rejected">Rejected drafts</option><option value="approved">Approved stories</option><option value="unrated">Needs your review</option><option value="missing">Needs a video</option><option value="ready">Video ready</option></select></div><div><label for="lgenre">Genre</label><select id="lgenre"><option value="">All genres</option></select></div><button class="btn sec" id="library-render">Render missing videos</button></div>
@@ -1212,12 +1216,12 @@ a.btn{display:inline-flex;align-items:center;justify-content:center;min-height:4
  <div class="page-title"><div><span class="eyebrow">VIDEO DESIGN</span><h2>Make it yours</h2><p class="dim">Edit the title card and captions. The preview uses the same renderer as your videos.</p></div></div>
  <div class="video-editor">
   <div id="appearance-controls">
+   <div class="card"><h3>Design for</h3><select id="va-genre" aria-label="Which stories this design applies to"><option value="">All genres (default design)</option></select>
+    <p class="dim" id="va-genre-note">Pick a genre to give it its own card and captions. Genres without their own design use the default.</p></div>
    <div class="card"><h3>Preview scene</h3><div class="row">
     <div><label for="vp-format">Frame</label><select id="vp-format"><option value="vertical">Vertical · 9:16</option><option value="horizontal">Landscape · 16:9</option></select></div>
     <div><label for="vp-stage">Show</label><select id="vp-stage"><option value="title">Opening title</option><option value="captions">Story captions</option><option value="next_part">Next-part ending</option></select></div></div>
     <label for="vp-title">Sample title</label><textarea id="vp-title" rows="2" maxlength="300">My landlord charged rent for my houseplant.</textarea>
-   <div class="card"><h3>Design for</h3><select id="va-genre" aria-label="Which stories this design applies to"><option value="">All genres (default design)</option></select>
-    <p class="dim" id="va-genre-note">Pick a genre to give it its own card and captions. Genres without their own design use the default.</p></div>
     <label for="vp-caption">Sample caption</label><input id="vp-caption" maxlength="200" value="It was printed on a cushion.">
     <p class="dim">Sample text is for previewing your design. Rendered videos use each story’s actual title and narration.</p>
     <div class="row"><div><label for="vp-footage">Preview footage</label><select id="vp-footage"><option value="">Plain background</option></select></div><div><label for="vp-frame">Footage time (seconds)</label><input id="vp-frame" type="number" min="0" max="3600" value="1"></div></div>
@@ -1543,7 +1547,7 @@ function iwords(){const n=($('ititle').value+' '+$('ibody').value).trim().split(
 $('ibody').oninput=iwords;$('ititle').oninput=iwords;
 $('ifile').onchange=async()=>{const f=$('ifile').files[0];if(!f)return;const t=(await f.text()).trim();const i=t.indexOf('\n');
  if(i>0&&!$('ititle').value){$('ititle').value=t.slice(0,i).replace(/^#+\s*/,'').trim();$('ibody').value=t.slice(i+1).trim()}else $('ibody').value=t;iwords()};
-async function importStory(render){try{const r=await api('/api/story/import',{genre:$('igenre').value,title:$('ititle').value,body:$('ibody').value,render,video_mode:$('imode').value,format:$('iformat').value,part_minutes:+$('ipartminutes').value,allow_extra_speedup:$('iextraspeed').checked});
+async function importStory(render){try{const r=await api('/api/story/import',{genre:$('igenre').value,title:$('ititle').value,body:$('ibody').value,render,clean:$('iclean').checked,video_mode:$('imode').value,format:$('iformat').value,part_minutes:+$('ipartminutes').value,allow_extra_speedup:$('iextraspeed').checked});
  $('imsg').textContent=`Added as #${r.id}.`+(r.warnings.length?' '+r.warnings.join(' '):'')+(r.rendering?' Rendering: watch the Generate tab.':'');$('ititle').value='';$('ibody').value='';$('ifile').value='';iwords();loadStories();if(render)poll()}catch(e){$('imsg').textContent=e.message}}
 function importMode(){const mode=$('imode').value,paired=mode==='pair';$('iformat').disabled=paired;if(paired)$('iformat').value='horizontal';$('ipartbox').classList.toggle('hidden',mode!=='split');const extra=mode==='single'&&$('iformat').value==='vertical';$('iextraspeed').disabled=!extra;if(!extra)$('iextraspeed').checked=false;$('imodehint').textContent=mode==='split'?'Keeps your configured voice speed. Every part opens with the title; later parts repeat ~10 seconds. Next-part captions appear for the final 3 seconds.':paired?'Landscape full video plus a vertical opening Short under 3 minutes. Keeps your configured voice speed. Set the Related video link in YouTube Studio.':$('iextraspeed').checked?'Tries to fit a Short by increasing speed within the existing limit. Very long stories can still exceed three minutes.':'Keeps your configured voice speed and the full story, with no time limit. A video over three minutes is a regular upload.';iwords()}
 $('imode').onchange=importMode;$('iformat').onchange=importMode;$('iextraspeed').onchange=importMode;
