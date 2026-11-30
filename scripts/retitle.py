@@ -57,12 +57,52 @@ Return JSON: {{"title": "the new headline"}}"""
     return None
 
 
+def apply_title(con, sid, genre, new):
+    """Save the title, rename and update the story's text files, and move its old video aside to be rendered again."""
+    con.execute("UPDATE stories SET title=? WHERE id=?", (new, sid))
+    con.commit()
+    for path in naming.files_for(se.OUT_DIR, sid, (".json", ".txt")):
+        target = path.with_name(naming.stem(sid, genre, new) + path.suffix)
+        if path.suffix == ".json":
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["title"] = new
+                path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            except (OSError, ValueError):
+                pass
+        elif path.suffix == ".txt":
+            lines = path.read_text(encoding="utf-8").split("\n", 1)
+            path.write_text(new + "\n" + (lines[1] if len(lines) > 1 else ""), encoding="utf-8")
+        if target != path and not target.exists():
+            path.rename(target)
+    old_files = naming.files_for(vs.VIDEO_DIR, sid, (".mp4", ".json"))
+    if old_files:
+        aside = Path(vs.VIDEO_DIR) / "old-titles"
+        aside.mkdir(exist_ok=True)
+        for path in old_files:
+            shutil.move(str(path), str(aside / path.name))
+        con.execute("DELETE FROM videos WHERE story_id=?", (sid,))
+        con.commit()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--set", action="append", default=[], metavar="ID=TITLE",
+                    help="set one title by hand (repeatable), e.g. --set 951='How Did You Turn ...?'")
     ap.add_argument("--limit", type=int, default=0, help="only the first N stories (to test)")
     args = ap.parse_args(argv)
     con = sqlite3.connect(se.DB_PATH, timeout=30)
+    if args.set:
+        for item in args.set:
+            sid_text, _, title = item.partition("=")
+            row = con.execute("SELECT genre FROM stories WHERE id=? AND status='approved'", (int(sid_text),)).fetchone()
+            if not row or not acceptable(title.strip()):
+                print(f"[skip] {sid_text}: not an approved story, or the title is not 8-14 words ending in '?' without 'and'")
+                continue
+            apply_title(con, int(sid_text), row[0], title.strip())
+            print(f"{int(sid_text):05d} -> {title.strip()}")
+        return 0
     uploaded = {r[0] for r in con.execute("SELECT story_id FROM uploads WHERE status='uploaded'")}
     rows = [r for r in con.execute("SELECT id, genre, title, body FROM stories WHERE status='approved' ORDER BY id")
             if r[0] not in uploaded and r[1] != "askreddit" and needs_new(r[2])]
@@ -81,30 +121,7 @@ def main(argv=None):
         print(f"{sid:05d} {old}\n      -> {new}")
         if not args.apply:
             continue
-        con.execute("UPDATE stories SET title=? WHERE id=?", (new, sid))
-        con.commit()
-        for path in naming.files_for(se.OUT_DIR, sid, (".json", ".txt")):
-            target = path.with_name(naming.stem(sid, genre, new) + path.suffix)
-            if path.suffix == ".json":
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                    data["title"] = new
-                    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-                except (OSError, ValueError):
-                    pass
-            elif path.suffix == ".txt":
-                lines = path.read_text(encoding="utf-8").split("\n", 1)
-                path.write_text(new + "\n" + (lines[1] if len(lines) > 1 else ""), encoding="utf-8")
-            if target != path and not target.exists():
-                path.rename(target)
-        old_files = naming.files_for(vs.VIDEO_DIR, sid, (".mp4", ".json"))
-        if old_files:
-            aside = Path(vs.VIDEO_DIR) / "old-titles"
-            aside.mkdir(exist_ok=True)
-            for path in old_files:
-                shutil.move(str(path), str(aside / path.name))
-            con.execute("DELETE FROM videos WHERE story_id=?", (sid,))
-            con.commit()
+        apply_title(con, sid, genre, new)
         done += 1
     con.close()
     if args.apply:
