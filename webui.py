@@ -316,14 +316,14 @@ def list_uploads():
     try:
         publisher.sync_queue(con, cfg["require_review"], vs.VIDEO_DIR)  # idempotent: queues newly rendered videos
         rows = con.execute(
-            "SELECT u.story_id, u.status, u.attempts, u.remote_id, u.error, u.queued, u.uploaded, s.title, s.genre "
+            "SELECT u.story_id, u.status, u.attempts, u.remote_id, u.error, u.queued, u.uploaded, s.title, s.genre, s.scores "
             "FROM uploads u LEFT JOIN stories s ON s.id=u.story_id WHERE u.platform=? ORDER BY u.story_id DESC",
             (publisher.PLATFORM,)).fetchall()
         recent = publisher.uploaded_recently(con, time.time())
     finally:
         con.close()
     items = []
-    for sid, status, attempts, remote, error, queued, uploaded, title, genre in rows:
+    for sid, status, attempts, remote, error, queued, uploaded, title, genre, scores in rows:
         meta = {}
         meta_file = naming.find(vs.VIDEO_DIR, sid, ".json")
         if meta_file:
@@ -331,7 +331,11 @@ def list_uploads():
                 meta = json.loads(meta_file.read_text(encoding="utf-8"))
             except ValueError:
                 pass
-        items.append({"id": sid, "status": status, "attempts": attempts or 0, "remote_id": remote, "error": error,
+        try:
+            sc = json.loads(scores or "{}")
+        except ValueError:
+            sc = {}
+        items.append({"id": sid, "status": status, "model_mean": model_mean(sc if isinstance(sc, dict) else {}), "attempts": attempts or 0, "remote_id": remote, "error": error,
                       "queued": queued, "uploaded": uploaded, "title": title or meta.get("title") or f"Story {sid}",
                       "genre": genre, "upload_title": meta.get("upload_title") or meta.get("title") or title,
                       "duration": meta.get("duration"), "format": meta.get("format")})
