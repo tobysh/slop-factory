@@ -967,7 +967,7 @@ def series_ass(words, W, H, args, title, title_seconds, total, next_part, speed,
 
 def write_video_meta(path, meta):
     temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    temporary.write_text(json.dumps(meta, indent=2, default=_json_plain), encoding="utf-8")
     os.replace(temporary, path)
 
 
@@ -1001,6 +1001,13 @@ def make_series(sid, genre, title, body, imported, args, audio, words, source_st
         (work / "series.ass").write_text(ass, encoding="utf-8")
         mixed = work / "series.wav"
         sh(["ffmpeg", "-y", "-loglevel", "error", "-i", str(headline), "-i", str(audio),
+def _json_plain(value):
+    """numpy scalars (e.g. a np.bool_ from comparing a np.float64 duration) become plain Python values."""
+    if hasattr(value, "item"):
+        return value.item()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
             "-filter_complex", f"[0:a]aresample=48000,asetpts=PTS-STARTPTS[h];"
             f"[1:a]atrim=start={start}:end={stop},aresample=48000,asetpts=PTS-STARTPTS[b];"
             "[h][b]concat=n=2:v=0:a=1[out]", "-map", "[out]", str(mixed)])
@@ -1204,8 +1211,8 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         # Hand-off notes for the upload step. TikTok asks for an "AI-generated content" label on AI-made media;
         # YouTube's altered/synthetic toggle is for realistic content, so it is optional for clear fiction.
         "synthetic_media_disclosure": True,
-        "shorts_eligible": args.format == "vertical" and total <= SHORTS_MAX,
-        "tiktok_rewards_eligible": total >= TIKTOK_REWARDS_MIN,
+        "shorts_eligible": bool(args.format == "vertical" and total <= SHORTS_MAX),
+        "tiktok_rewards_eligible": bool(total >= TIKTOK_REWARDS_MIN),
         "tags": tags,
     }
     try:  # a platform title, hashtags and captions; a failure here must never lose the rendered video
@@ -1225,7 +1232,7 @@ def make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fil
         short_meta.pop("short_file", None)
         short_meta_path = teaser_path.with_suffix(".json")
         short_tmp = short_meta_path.with_suffix(".json.tmp")
-        short_tmp.write_text(json.dumps(short_meta, indent=2))
+        short_tmp.write_text(json.dumps(short_meta, indent=2, default=_json_plain))
         os.replace(short_tmp, short_meta_path)
     meta_path = out.with_suffix(".json")
     meta["appearance"] = dict(APPEARANCE)
