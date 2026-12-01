@@ -1706,6 +1706,20 @@ def import_story(genre: str, title: str, body: str, db_path: str = DB_PATH, clea
 
 
 # ----------------------------------------------------------------- main loop
+CLAUDE_PARALLEL_MAX = 2  # the Claude Code login shares plan usage limits, so only a couple of stories at once
+
+
+def effective_workers(backend, workers):
+    """How many stories really run at once. A local model works on one story at a time. Claude Code writing (the cli and
+    hybrid routes) may overlap a few; hybrid's local planning and checks simply queue behind each other in Ollama."""
+    workers = max(1, workers or 1)
+    if backend == "local":
+        return 1
+    if backend in ("cli", "hybrid"):
+        return min(workers, CLAUDE_PARALLEL_MAX)
+    return workers
+
+
 def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int | None = None,
         ask_style: str | None = None):
     global ASK_STYLE
@@ -1717,16 +1731,17 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
     workers = max(1, workers or WORKERS)
     if genre == "askreddit":
         print(f"AskReddit style: {'one long answer' if ASK_STYLE == 'single' else 'several shorter answers'}")
-    if BACKEND == "cli" and workers > 2:
-        print("[note] Claude Code login route: limiting to 2 stories in parallel to stay within plan usage limits.")
-        workers = 2
+    capped = effective_workers(BACKEND, workers)
+    if BACKEND in ("cli", "hybrid") and capped < workers:
+        print(f"[note] Claude Code login route: limiting to {capped} stories in parallel to stay within plan usage limits.")
+    workers = capped
     if BACKEND in ("local", "hybrid"):
-        workers = 1
         for selected_model in set(local_stage_models().values()):
             local_story.validate_options(LOCAL_URL, selected_model, LOCAL_CONTEXT)
         print("Local task models: " + ", ".join(f"{stage}={model}" for stage, model in local_stage_models().items()))
         if BACKEND == "hybrid":
-            print(f"Hybrid mode: {LOCAL_MODEL} for planning and checks; Claude Code for writing and repairs. One story at a time.")
+            print(f"Hybrid mode: {LOCAL_MODEL} for planning and checks; Claude Code for writing and repairs. "
+                  f"{'One story at a time.' if workers == 1 else f'Up to {workers} stories at once; the local model handles their checks in turn.'}")
         else:
             print(f"Local mode: {LOCAL_MODEL} via {LOCAL_URL}; one story at a time. No Claude usage.")
     usage_log = UsageLog()

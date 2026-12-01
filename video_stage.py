@@ -224,6 +224,15 @@ def list_files(folder: Path, exts) -> list[Path]:
     return sorted(p.resolve() for p in folder.iterdir() if p.suffix.lower() in exts and p.is_file())
 
 
+def music_for(genre, general, folder=None):
+    """Background tracks for one story: the ones in music/<genre>/ when that folder has any, else the shared tracks in music/."""
+    if re.fullmatch(r"[a-z0-9_-]+", str(genre or "")):
+        own = list_files((folder or MUSIC_DIR) / genre, AUDIO_EXT)
+        if own:
+            return own
+    return general
+
+
 # ----------------------------------------------------------------- voice
 def _core(tok: str) -> str:
     return re.sub(r"[^\w']", "", tok).lower()
@@ -1108,6 +1117,7 @@ def _make_video(sid: int, args, enc_name: str, enc_args, footage, durs, music_fi
         con.close()
         raise LookupError(f"No approved story with id {sid}")  # not SystemExit: the rest of the batch carries on
     _, genre, title, body, scores = row
+    music_files = music_for(genre, music_files)  # music/<genre>/ wins over the shared tracks
     try:
         meta_scores = json.loads(scores or "")
     except (TypeError, ValueError):

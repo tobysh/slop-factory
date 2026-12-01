@@ -57,7 +57,7 @@ them through `app_config.save()`. Settings changes are refused while a job runs
 
 Backends: `api` (Anthropic SDK), `cli` (`claude -p`), `local` (Ollama), `hybrid`
 (Ollama for planning and checks, Claude Code for `write` only; local failures must never
-fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
+fall back to Claude). `effective_workers()` decides parallelism: local is always 1; the cli and hybrid routes allow up to 2 stories at once. Default Claude model: `claude-sonnet-5-5`.
 
 ## Product constraints
 
@@ -86,6 +86,7 @@ fall back to Claude). Default Claude model: `claude-sonnet-5-5`.
   `f"{sid:05d}.mp4"`: use `naming.stem()`, `find()` and `files_for()`, which also accept legacy bare-id names.
 - Videos render to `<stem>.part.mp4` and are renamed when finished. Never write
   straight to the final path.
+- Music: `music/<genre>/` tracks are used for that genre when the folder has any, otherwise the shared tracks in `music/` (`video_stage.music_for`).
 - Monetisation: avoid anything that looks mass-produced or misleading. Keep content
   fiction, disclose AI and synthetic voices (already in the metadata), never ask
   viewers for likes or follows (engagement-bait), and use only footage and music the
