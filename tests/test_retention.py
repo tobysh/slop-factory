@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import admin
+import app_config
 import story_engine as se
 import webui
 
@@ -74,7 +75,17 @@ class SettingTests(unittest.TestCase):
         self.addCleanup(lambda: setattr(se, "REJECT_RETENTION_DAYS", saved))
 
     def test_default_is_forever(self):
-        self.assertEqual(se.REJECT_RETENTION_DAYS, 0)
+        # The built-in default, not the live value: config.json (the user's own settings) may set a number of days,
+        # so load the engine with no config and no environment override.
+        import importlib
+        import os
+        env = {k: v for k, v in os.environ.items() if k != "STORY_REJECT_RETENTION_DAYS"}
+        try:
+            with patch.dict(os.environ, env, clear=True), patch.object(app_config, "DEFAULTS", {}):
+                importlib.reload(se)
+                self.assertEqual(se.REJECT_RETENTION_DAYS, 0)
+        finally:
+            importlib.reload(se)
 
     def test_setting_round_trips_and_is_validated(self):
         webui.apply_settings({"reject_retention_days": 30})

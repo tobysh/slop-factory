@@ -124,7 +124,8 @@ class ConsumerTests(unittest.TestCase):
             sid = se.save_approved(con, "horror", {"premise": "p", "twist": "t"}, {"title": "The Night Guard", "body": "b"},
                                    {}, __import__("numpy").zeros(2), __import__("numpy").zeros(2))
         con.close()
-        self.assertEqual(sorted(p.name for p in (self.root / "out").iterdir()),
+        # model_logs/ is the audit trail the pipeline writes beside the story files; only the story files are checked here
+        self.assertEqual(sorted(p.name for p in (self.root / "out").iterdir() if p.name != "model_logs"),
                          [f"{sid:05d}-horror-the-night-guard.json", f"{sid:05d}-horror-the-night-guard.txt"])
 
     def test_webui_finds_and_deletes_new_style_files(self):
