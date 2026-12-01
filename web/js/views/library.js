@@ -1,5 +1,5 @@
 import {api, h} from '../api.js';
-import {toast, announce} from '../ui.js';
+import {toast, announce, confirmDialog} from '../ui.js';
 import {field, select, check} from '../form.js';
 import {clipRow, storyList} from './lists.js';
 
@@ -18,6 +18,7 @@ export async function render(view) {
     const end = li.querySelector('.clip-end');
     if (story.attempts > 1) end.prepend(h('span', {class: 'dim'}, `${story.attempts} attempts at this premise`));
     if (story.lifecycle === 'rejected') end.append(h('button', {class: 'btn sm', type: 'button', 'aria-label': `Approve “${story.title}” anyway`, onclick: async () => {
+      if (!await confirmDialog({title: `Approve “${story.title}” anyway?`, message: `The engine rejected this draft (${story.status.slice(9).replace(/_/g, ' ')}). Approving it puts it in your review list and makes it available to render.`, confirmLabel: 'Approve anyway'})) return;
       try { await api('/api/story/override', {id: story.id}); toast('Approved. It is in your review list.'); document.dispatchEvent(new CustomEvent('badges')); reload(); }
       catch (e) { toast(e.message, {seconds: 8}); }
     }}, 'Approve anyway'));

@@ -1,4 +1,4 @@
-import {api, h, timecode} from '../api.js';
+import {api, h, fill, timecode} from '../api.js';
 import {chip, confirmDialog, toast, announce} from '../ui.js';
 import {clipRow, poster} from './lists.js';
 
@@ -21,7 +21,7 @@ export async function render(view, {rest}) {
     hint.hidden = !keyToggle.checked;
     announce(keyToggle.checked ? 'List shortcuts on' : 'List shortcuts off');
   }});
-  const hint = h('p', {class: 'hint', hidden: !keysOn()}, 'With the list focused: ', kbd('J'), ' next, ', kbd('K'), ' previous, ', kbd('A'), ' approve, ', kbd('N'), ' needs work, ', kbd('R'), ' reject. ', kbd('Ctrl K'), ' finds any story.');
+  const hint = h('p', {class: 'hint', hidden: !keysOn()}, 'On this page, outside text boxes: ', kbd('J'), ' next, ', kbd('K'), ' previous, ', kbd('A'), ' approve, ', kbd('N'), ' needs work, ', kbd('R'), ' reject. ', kbd('Ctrl K'), ' finds any story.');
   const inbox = h('div', {class: 'inbox'}, summary, list,
     h('div', {class: 'check'}, keyToggle, h('label', {for: 'keys-on'}, 'List shortcuts')), hint);
   view.append(h('div', {class: 'review'}, inbox, viewer));
@@ -51,9 +51,9 @@ export async function render(view, {rest}) {
   }
   async function open(id, {focus = false} = {}) {
     selected = id;
+    history.replaceState(null, '', `#/review/${id}`);
     mark();
     try { story = await api('/api/story?id=' + id); } catch (e) { viewer.replaceChildren(h('p', {role: 'alert'}, e.message)); return; }
-    history.replaceState(null, '', `#/review/${id}`);
     document.title = `${story.title} · Review · ${SITE}`;
     paintViewer();
     if (focus) viewer.querySelector('h2').focus();
@@ -69,23 +69,27 @@ export async function render(view, {rest}) {
     const rating = () => { const el = viewer.querySelector('input[name=rating]:checked'); return el ? Number(el.value) : null; };
     const video = s.has_video
       ? h('video', {controls: true, preload: 'metadata', poster: `/api/poster?id=${s.id}`, src: `/api/video?id=${s.id}`, 'aria-label': `Video for ${s.title}`})
-      : h('div', {class: 'no-video'}, poster(s), h('p', {class: 'dim'}, 'No video yet. Read the story, then approve it and render it from Publish.'));
+      : h('p', {class: 'notice'}, 'No video yet. Approve the story, then render it from Publish.');
     const scores = Object.entries(s.scores || {}).filter(([, v]) => typeof v === 'number' && !Array.isArray(v));
     const feedback = s.status.startsWith('rejected:') ? (s.scores.rejection_feedback || s.scores.notes || '') : '';
     const bait = (s.scores && s.scores.comment_bait) || [];
-    viewer.replaceChildren(
+    fill(viewer,
       h('div', {class: 'viewer-head'},
         h('h2', {tabindex: '-1'}, s.title),
         h('div', {class: 'clip-meta'}, chip(s.lifecycle), h('span', null, `#${s.id}`), h('span', null, s.genre),
           h('span', null, `${s.words} words`), h('span', null, 'about ' + timecode(s.words / 2.8) + ' read aloud'),
           s.video_meta && s.video_meta.duration ? h('span', null, `video ${timecode(s.video_meta.duration)}`) : null)),
-      h('div', {class: 'viewer-body'},
+      h('div', {class: 'viewer-body' + (s.has_video ? ' has-video' : '')},
         h('div', {class: 'viewer-media'}, video),
         h('article', {class: 'reading', 'aria-label': 'Story text'}, s.body.split(/\n{2,}/).map(p => h('p', null, p)))),
       s.decision ? h('p', {class: 'panel'}, `You chose ${s.decision.replace('_', ' ')}${s.human_review.note ? `: ${s.human_review.note}` : ''}.`,
         ' ', h('button', {class: 'btn sm', type: 'button', onclick: () => undo(s.id)}, 'Undo')) : null,
       feedback ? h('section', {class: 'panel'}, h('h3', null, `Why the engine rejected it: ${s.status.slice(9).replace(/_/g, ' ')}`), h('p', null, feedback),
         h('button', {class: 'btn', type: 'button', onclick: () => rescue(s.id)}, 'Approve this draft anyway')) : null,
+      scores.length ? h('section', {class: 'panel'}, h('h3', null, 'How the engine scored it'),
+        h('dl', {class: 'scores'}, scores.map(([k, v]) => [h('dt', null, k.replace(/_/g, ' ')), h('dd', null, String(v))]))) : null,
+      bait.length ? h('p', {class: 'dim'}, 'Planted for comments: ' + bait.join(' · ')) : null,
+      h('p', null, h('a', {href: `/api/story.txt?id=${s.id}`}, 'Download the text')),
       canDecide ? h('section', {class: 'decide', 'aria-label': 'Your decision'}, rate,
         h('div', null, h('label', {for: 'note'}, 'Note (optional, kept with Needs work and Reject)'), note),
         h('div', {class: 'actions'},
@@ -93,11 +97,7 @@ export async function render(view, {rest}) {
           h('button', {class: 'btn', type: 'button', onclick: () => decide('needs_work')}, 'Needs work ', kbd('N')),
           h('button', {class: 'btn danger', type: 'button', onclick: () => decide('reject')}, 'Reject ', kbd('R')),
           h('details', {class: 'more'}, h('summary', {class: 'btn quiet'}, 'More'),
-            h('div', {class: 'menu'}, h('button', {class: 'btn danger', type: 'button', onclick: () => remove(s)}, 'Delete story…'))))) : null,
-      scores.length ? h('section', {class: 'panel'}, h('h3', null, 'How the engine scored it'),
-        h('dl', {class: 'scores'}, scores.map(([k, v]) => [h('dt', null, k.replace(/_/g, ' ')), h('dd', null, String(v))]))) : null,
-      bait.length ? h('p', {class: 'dim'}, 'Planted for comments: ' + bait.join(' · ')) : null,
-      h('p', null, h('a', {href: `/api/story.txt?id=${s.id}`}, 'Download the text')));
+            h('div', {class: 'menu'}, h('button', {class: 'btn danger', type: 'button', onclick: () => remove(s)}, 'Delete story…'))))) : null);
     viewer._rating = rating; viewer._note = () => note.value;
   }
 
@@ -140,27 +140,30 @@ export async function render(view, {rest}) {
   function focusItem(id) { const a = list.querySelector(`li[data-id="${id}"] a`); if (a) a.focus(); }
   function refreshBadge() { document.dispatchEvent(new CustomEvent('badges')); }
 
-  // Single-key shortcuts act only while focus is inside the list, and can be switched off (WCAG 2.1.4).
-  list.addEventListener('keydown', e => {
-    if (!keysOn() || e.ctrlKey || e.metaKey || e.altKey) return;
+  // Single-key shortcuts work anywhere on this page except in text boxes and dialogs, and can be switched off (WCAG 2.1.4).
+  function onKey(e) {
+    if (!keysOn() || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const t = e.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && t.type !== 'radio' && t.type !== 'checkbox' || t.isContentEditable)) return;
+    if (document.querySelector('dialog[open]')) return;
     const key = e.key.toLowerCase();
     const ids = rows.map(r => r.id);
     const at = ids.indexOf(selected);
     if (key === 'j' || key === 'k') {
       e.preventDefault();
       const target = ids[Math.max(0, Math.min(ids.length - 1, (at < 0 ? (key === 'j' ? -1 : ids.length) : at) + (key === 'j' ? 1 : -1)))];
-      if (target != null) { open(target); focusItem(target); }
+      if (target != null) { const inList = list.contains(document.activeElement); open(target); if (inList) focusItem(target); list.querySelector(`li[data-id="${target}"]`)?.scrollIntoView({block: 'nearest'}); }
     } else if (key === 'a' || key === 'n' || key === 'r') {
-      e.preventDefault();
-      if (story && at >= 0) decide({a: 'approve', n: 'needs_work', r: 'reject'}[key]);
-    } else if (key === 'enter' && story) {
-      viewer.querySelector('h2').focus();
+      if (story && at >= 0) { e.preventDefault(); decide({a: 'approve', n: 'needs_work', r: 'reject'}[key]); }
     }
-  });
+  }
+  document.addEventListener('keydown', onKey);
 
   viewer.replaceChildren(h('p', {class: 'dim'}, selected ? 'Loading…' : 'Choose a story from the list.'));
   try { await loadInbox(); } catch (e) { summary.textContent = e.message; summary.setAttribute('role', 'alert'); }
   if (selected) await open(selected);
+  else if (rows.length) await open(rows[0].id);
+  return () => document.removeEventListener('keydown', onKey);
 }
 
 function kbd(text) { return h('span', {class: 'kbd', 'aria-hidden': 'true'}, text); }

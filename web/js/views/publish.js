@@ -1,4 +1,4 @@
-import {api, h} from '../api.js';
+import {api, h, fill} from '../api.js';
 import {chip, confirmDialog, toast, announce} from '../ui.js';
 
 const LISTS = [
@@ -36,7 +36,7 @@ export async function render(view) {
       const byStatus = Object.fromEntries(fetched);
       const times = (byStatus.uploaded || []).map(r => r.uploaded).filter(t => t && t > Date.now() / 1000 - 86400);
       const next = used >= allowed && times.length ? new Date((Math.min(...times) + 86400) * 1000).toLocaleString([], {weekday: 'short', hour: '2-digit', minute: '2-digit'}) : null;
-      head.replaceChildren(
+      fill(head,
         h('div', {class: 'meter-row'},
           h('div', null, h('strong', null, 'Uploads in the last 24 hours'),
             h('div', {class: 'progress', role: 'meter', 'aria-label': 'Uploads in the last 24 hours', 'aria-valuemin': '0', 'aria-valuemax': String(allowed), 'aria-valuenow': String(Math.min(used, allowed)),
@@ -52,22 +52,26 @@ export async function render(view) {
           }}, `Approve all waiting${counts.review ? ` (${counts.review})` : ''}`),
           h('button', {class: 'btn', type: 'button', disabled: !stories.total, onclick: () => job('/api/render', {format: 'vertical'}, 'Rendering started. Follow it on Make.')}, `Render missing videos${stories.total ? ` (${stories.total})` : ''}`)));
       lists.replaceChildren(...LISTS.filter(([k]) => counts[k]).map(([k, title, state, note]) => {
-        const rows = byStatus[k] || [];
-        const live = rows.filter(r => r.title !== '(story deleted)'), gone = rows.filter(r => r.title === '(story deleted)');
-        const item = r => h('li', {class: 'clip'}, h('div', {class: 'poster', 'aria-hidden': 'true'}, '#' + r.id),
-          h('div', null, h('a', {class: 'clip-title', href: `#/review/${r.id}`}, r.title), h('div', {class: 'clip-meta'}, h('span', null, r.genre), r.error ? h('span', {class: 'problem-text'}, r.error) : null)),
-          h('div', {class: 'clip-end'}, chip(state),
-            h('span', {class: 'actions'},
-              ['review', 'skipped', 'failed'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Queue ${r.title}`, onclick: () => act([r.id], 'approve', 'Queued')}, 'Queue') : null,
-              ['review', 'failed', 'approved'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Skip ${r.title}`, onclick: () => act([r.id], 'skip', 'Skipped')}, 'Skip') : null,
-              ['skipped', 'failed', 'approved'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Move ${r.title} back to ready`, onclick: () => act([r.id], 'review', 'Moved')}, 'Back to ready') : null,
-              r.remote_id ? h('a', {class: 'btn sm', href: `https://www.youtube.com/watch?v=${encodeURIComponent(r.remote_id)}`, target: '_blank', rel: 'noopener'}, 'Open on YouTube') : null)));
+        const rows = [...(byStatus[k] || [])];
+        if (k === 'uploaded') rows.sort((x, y) => (y.uploaded || 0) - (x.uploaded || 0));
+        const item = r => {
+          const gone = r.title === '(story deleted)';
+          const when = r.uploaded ? new Date(r.uploaded * 1000).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : null;
+          return h('li', {class: 'clip'},
+            h('div', null, gone ? h('span', {class: 'clip-title'}, `Story #${r.id} (the story was deleted)`) : h('a', {class: 'clip-title', href: `#/review/${r.id}`}, r.title),
+              h('div', {class: 'clip-meta'}, r.genre ? h('span', null, r.genre) : null, when ? h('span', null, `Uploaded ${when}`) : null, r.error ? h('span', {class: 'problem-text'}, r.error) : null)),
+            h('div', {class: 'clip-end'}, chip(state),
+              h('span', {class: 'actions'},
+                ['review', 'skipped', 'failed'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Queue story ${r.id}`, onclick: () => act([r.id], 'approve', 'Queued')}, 'Queue') : null,
+                ['review', 'failed', 'approved'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Skip story ${r.id}`, onclick: () => act([r.id], 'skip', 'Skipped')}, 'Skip') : null,
+                ['skipped', 'failed', 'approved'].includes(k) ? h('button', {class: 'btn sm', type: 'button', 'aria-label': `Move story ${r.id} back to ready`, onclick: () => act([r.id], 'review', 'Moved')}, 'Back to ready') : null,
+                r.remote_id ? h('a', {class: 'btn sm', href: `https://www.youtube.com/watch?v=${encodeURIComponent(r.remote_id)}`, target: '_blank', rel: 'noopener'}, 'Open on YouTube') : null)));
+        };
         return h('section', {'aria-labelledby': `pub-${k}`}, h('h2', {id: `pub-${k}`}, `${title} · ${counts[k]}`), note ? h('p', {class: 'dim'}, note) : null,
-          h('ul', {class: 'clips'}, live.map(item)),
-          gone.length ? h('details', null, h('summary', null, `${gone.length} for stories that were deleted`), h('ul', {class: 'clips'}, gone.map(item))) : null);
+          h('ul', {class: 'clips nothumb'}, rows.map(item)));
       }));
       if (!lists.children.length) lists.append(h('p', {class: 'dim'}, 'No videos yet. Render a story and it will appear here.'));
-    } catch (e) { head.replaceChildren(h('p', {role: 'alert'}, e.message)); }
+    } catch (e) { fill(head, h('p', {role: 'alert'}, e.message)); }
     finally { busy = false; }
   }
   await load();

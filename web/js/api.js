@@ -29,3 +29,9 @@ export function timecode(seconds) {
   const s = Math.round(seconds);
   return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
 }
+
+/** Replaces an element's children. Unlike replaceChildren, null and false are skipped instead of printed as text. */
+export function fill(el, ...kids) {
+  el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
+  return el;
+}

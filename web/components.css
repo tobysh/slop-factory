@@ -127,3 +127,11 @@ summary{cursor:pointer;min-height:var(--target);display:flex;align-items:center;
 .sample{display:flex;justify-content:space-between;gap:var(--space-3);align-items:center}
 fieldset.panel{margin:0}
 .btn.primary .kbd{color:var(--on-signal);border-color:var(--on-signal)}
+
+/* review: the decision bar stays at the bottom of the window; no empty tiles beside the script */
+.decide{position:sticky;bottom:0;z-index:5;background:var(--raised);border-top:1px solid var(--edge);box-shadow:0 -8px 16px rgb(0 0 0/.25);margin:0 calc(-1*var(--space-5)) calc(-1*var(--space-5));padding:var(--space-3) var(--space-5);border-radius:0 0 12px 12px;gap:var(--space-2)}
+.decide .rating-row{gap:var(--space-1)}
+.decide .rate span{min-width:36px;min-height:36px}
+.decide .field-note{display:flex;gap:var(--space-3);align-items:end;flex-wrap:wrap}
+.notice{margin:0;padding:var(--space-2) var(--space-3);border:1px solid var(--line);border-radius:var(--radius);color:var(--dim)}
+.clips.nothumb .clip{grid-template-columns:minmax(0,1fr) auto}
