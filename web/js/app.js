@@ -1,5 +1,5 @@
 import {api, h} from './api.js';
-import {icon, announce} from './ui.js';
+import {icon, announce, openPalette} from './ui.js';
 import {defineRoutes, start} from './router.js';
 import * as make from './views/make.js';
 import * as review from './views/review.js';
@@ -107,6 +107,11 @@ async function refreshBadges() {
   } catch {}
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); refreshBadges(); } });
+
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(AREAS); }
+});
+document.addEventListener('badges', refreshBadges);
 
 start();
 poll();

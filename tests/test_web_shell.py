@@ -60,11 +60,13 @@ class StaticFileTests(unittest.TestCase):
         self.get("/app/%2e%2e/webui.py").send_response.assert_called_with(404)
         self.get("/app/js/app.js", host_ok=False).send_response.assert_called_with(403)
 
-    def test_old_page_stays_at_the_root_and_at_legacy(self):
-        for path in ("/", "/legacy"):
-            page = self.get(path)
-            page.send_response.assert_called_with(200)
-            self.assertIn(b"Story Engine", page.wfile.getvalue())
+    def test_the_root_opens_the_new_app_and_the_old_page_is_gone(self):
+        root = self.get("/")
+        root.send_response.assert_called_with(301)
+        self.assertIn(("Location", "/app/"), [c.args for c in root.send_header.call_args_list])
+        self.get("/legacy").send_response.assert_called_with(404)
+        self.assertFalse(hasattr(webui, "PAGE"))
+        self.get("/app/").send_response.assert_called_with(200)
 
 
 class RunStateTests(unittest.TestCase):
@@ -108,12 +110,20 @@ class ShellIntegrityTests(unittest.TestCase):
     def test_nothing_is_fetched_from_the_internet(self):
         for path, text in {**self.texts("*.html"), **self.texts("*.css"), **self.texts("*.js")}.items():
             for url in re.findall(r"https?://[^\s\"')]+", text):
+                if url.startswith("https://www.youtube.com/watch?v="):
+                    continue  # the "Open on YouTube" link: followed only when clicked, never loaded by the page
                 self.assertEqual(url, "http://www.w3.org/2000/svg", f"{path.name}: {url}")
 
     def test_data_is_never_turned_into_markup(self):
         for path, text in self.texts("*.js").items():
             for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
                 self.assertNotIn(banned, text, f"{path.name} uses {banned}")
+
+    def test_every_api_path_the_front_end_calls_exists_in_the_server(self):
+        server = (ROOT / "webui.py").read_text(encoding="utf-8")
+        for path, text in self.texts("*.js").items():
+            for route in set(re.findall(r"/api/[a-z./-]+[a-z]", text)):
+                self.assertIn(f'"{route}"', server, f"{path.name} calls {route}, which webui.py does not serve")
 
     def test_the_page_has_the_basics_screen_readers_need(self):
         html = (WEB / "index.html").read_text()

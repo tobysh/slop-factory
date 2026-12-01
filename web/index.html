@@ -31,11 +31,17 @@
   <main id="main" tabindex="-1">
     <h1 id="view-title" tabindex="-1"></h1>
     <div id="view"></div>
-    <noscript><p>Story Engine needs JavaScript. The current page at <a href="/">/</a> works the same way.</p></noscript>
+    <noscript><p>Story Engine needs JavaScript in your browser.</p></noscript>
   </main>
 </div>
 <div id="announce" class="sr-only" role="status" aria-live="polite"></div>
 <div id="toasts" role="region" aria-label="Notifications"></div>
+<dialog id="palette" aria-label="Find a story or go to a page">
+  <label for="palette-input">Find a story by title or number, or go to a page</label>
+  <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off">
+  <ul id="palette-list" role="listbox" aria-label="Results"></ul>
+  <p class="hint">Up and down choose, Enter opens, Escape closes.</p>
+</dialog>
 <dialog id="dialog" aria-labelledby="dialog-title">
   <form method="dialog" id="dialog-form">
     <h2 id="dialog-title"></h2>

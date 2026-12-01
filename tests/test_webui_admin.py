@@ -18,11 +18,12 @@ class AdminGuardTests(unittest.TestCase):
         webui.JOB["running"] = False
         webui.ensure_not_running("Deleting data")
 
-    def test_page_has_admin_tab_and_confirmation_wiring(self):
-        self.assertIn("'admin'", webui.PAGE)
-        self.assertIn('id="tab-admin"', webui.PAGE)
-        self.assertIn("/api/admin/wipe", webui.PAGE)
-        self.assertIn("/api/admin/inventory", webui.PAGE)
+    def test_data_page_has_confirmation_wiring(self):
+        page = (Path(webui.__file__).parent / "web/js/views/setup/data.js").read_text(encoding="utf-8")
+        self.assertIn("'/api/admin/wipe'", page)
+        self.assertIn("'/api/admin/inventory'", page)
+        self.assertIn("info.confirm", page)  # the typed word comes from admin.py, and a dialog names what is deleted
+        self.assertIn("confirmDialog", page)
 
     def test_wipe_requires_confirmation_word(self):
         with tempfile.TemporaryDirectory() as tmp:

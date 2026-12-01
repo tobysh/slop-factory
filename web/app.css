@@ -24,6 +24,20 @@ main:focus,#view-title:focus{outline:none}
 .subnav a{display:inline-flex;align-items:center;min-height:var(--target);padding:0 var(--space-4);border:1px solid var(--edge);border-radius:999px;color:var(--text);text-decoration:none}
 .subnav a[aria-current="page"]{background:var(--signal);color:var(--on-signal);border-color:var(--signal)}
 
+/* review: inbox beside the viewer, no nested scroll box */
+main:has(.review){max-width:1500px}
+.review{display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:var(--space-5);align-items:start}
+.inbox{position:sticky;top:var(--space-4)}
+.viewer{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:var(--space-5);display:flex;flex-direction:column;gap:var(--space-5);min-width:0}
+.viewer h2{overflow-wrap:anywhere}.viewer h2:focus{outline:none}
+.viewer-body{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:var(--space-5);align-items:start}
+.viewer-media video{width:100%;max-width:380px;aspect-ratio:9/16;background:#000;border-radius:var(--radius)}
+.no-video{display:flex;gap:var(--space-3);align-items:center}
+.reading{font-family:var(--font-read);font-size:18px;line-height:1.65;max-width:65ch}
+.reading p{margin:0 0 1em}
+.decide{display:flex;flex-direction:column;gap:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-4)}
+@media (max-width:1100px){.review{grid-template-columns:1fr}.inbox{position:static}.viewer-body{grid-template-columns:1fr}}
+
 /* collapsed rail (set by the button, and automatic on medium screens) */
 .shell.collapsed .brand-name,.shell.collapsed .nav .label,.shell.collapsed .run-text,.shell.collapsed #theme .label{display:none}
 .shell.collapsed .nav .badge{position:absolute;top:2px;right:2px;margin:0}
@@ -57,3 +71,12 @@ main:focus,#view-title:focus{outline:none}
   #toasts{left:var(--space-4);right:var(--space-4);bottom:132px;max-width:none}
 }
 /* 400% zoom and large text: nothing has a fixed height, so content reflows instead of clipping */
+
+.make{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:var(--space-5);align-items:start}
+main:has(.make),main:has(.look){max-width:1500px}
+.look{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.8fr);gap:var(--space-5);align-items:start}
+.look-preview{position:sticky;top:var(--space-4)}
+.look-image{display:block;width:100%;max-height:70vh;object-fit:contain;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.setup-body{max-width:760px}
+.setup-body:has(.look){max-width:none}
+@media (max-width:1100px){.make,.look{grid-template-columns:1fr}.look-preview{position:static}}

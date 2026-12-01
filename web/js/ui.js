@@ -1,4 +1,4 @@
-import {h} from './api.js';
+import {api, h} from './api.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const PATHS = {
@@ -89,4 +89,45 @@ export function toast(message, {actionLabel, onAction, seconds = 10} = {}) {
   announce(message);
   setTimeout(remove, seconds * 1000);
   return remove;
+}
+
+/** Ctrl or Cmd+K: find a story by title or number, or jump to an area. Everything here is also reachable from the sidebar and lists. */
+export function openPalette(areas) {
+  const dialog = document.getElementById('palette');
+  const input = document.getElementById('palette-input');
+  const list = document.getElementById('palette-list');
+  if (dialog.open) return;
+  const opener = document.activeElement;
+  let items = [], at = 0, ticket = 0, timer = null;
+  const go = item => { dialog.close(); location.hash = item.href; };
+  function paint() {
+    list.replaceChildren(...items.map((item, i) => h('li', {id: `pal-${i}`, role: 'option', 'aria-selected': String(i === at), class: i === at ? 'on' : '', onclick: () => go(item)},
+      item.chip ? chip(item.chip) : null, h('span', null, item.label), item.hint ? h('span', {class: 'dim'}, item.hint) : null)));
+    input.setAttribute('aria-activedescendant', items.length ? `pal-${at}` : '');
+    list.querySelector('.on')?.scrollIntoView({block: 'nearest'});
+  }
+  async function search() {
+    const text = input.value.trim().toLowerCase();
+    const mine = ++ticket;
+    const pages = areas.filter(a => !text || a.label.toLowerCase().includes(text)).map(a => ({label: `Go to ${a.label}`, href: `#/${a.id}`}));
+    let stories = [];
+    if (text) {
+      try { stories = (await api('/api/stories?' + new URLSearchParams({show: 'all', per: 10, q: text}))).rows; } catch {}
+    }
+    if (mine !== ticket) return;
+    items = [...stories.map(s => ({label: s.title, hint: `#${s.id} · ${s.genre}`, chip: s.lifecycle, href: `#/review/${s.id}`})), ...pages];
+    at = 0;
+    paint();
+    announce(items.length ? `${items.length} results` : 'No results');
+  }
+  input.value = '';
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 150); };
+  input.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (items.length) { at = (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length; paint(); } }
+    else if (e.key === 'Enter' && items[at]) { e.preventDefault(); go(items[at]); }
+  };
+  dialog.addEventListener('close', () => { if (opener && opener.focus && document.activeElement === document.body) opener.focus(); }, {once: true});
+  dialog.showModal();
+  search();
+  input.focus();
 }

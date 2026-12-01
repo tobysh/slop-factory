@@ -118,8 +118,9 @@ class CaptionAndSettingsTests(unittest.TestCase):
         self.assertEqual((vs.narration_options({})["speed"], vs.narration_options({})["pitch"]), (1.0, 0.0))
 
     def test_ui_has_controls_and_preset(self):
-        for needle in ('id="tts_speed"', 'id="tts_pitch"', 'id="tts_tiktok"', "speed:parseFloat", "String(s.narration.speed)"):
-            self.assertIn(needle, webui.PAGE)
+        page = (Path(webui.__file__).parent / "web/js/views/setup/voice.js").read_text(encoding="utf-8")
+        for needle in ("id: 'tts_speed'", "id: 'tts_pitch'", "id: 'tts_tiktok'", "speed: parseFloat", "/api/narration/preview"):
+            self.assertIn(needle, page)
 
     def test_settings_reports_speed_and_pitch(self):
         self.assertIn("speed", webui.settings()["narration"])
