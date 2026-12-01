@@ -1,4 +1,4 @@
-import {api, h} from '../../api.js';
+import {api, h, fill} from '../../api.js';
 import {field, text} from '../../form.js';
 import {confirmDialog, toast} from '../../ui.js';
 
@@ -7,12 +7,14 @@ export async function render(root) {
   const list = h('div', {class: 'stack'});
   const word = field('Type the confirmation word', text('', {id: 'admin-confirm', spellcheck: 'false'}));
   const msg = h('p', {role: 'status', class: 'dim'});
+  const banner = h('div', {class: 'banner', role: 'alert', hidden: true});
   const go = h('button', {class: 'btn danger', type: 'button', disabled: true}, 'Delete selected');
   const boxes = () => [...list.querySelectorAll('input:checked')].map(i => i.value);
   function sync() {
     const picked = boxes();
     go.disabled = info.running || !picked.length || word.input.value !== info.confirm;
-    msg.textContent = info.running ? 'A job is running. Wait for it to finish before deleting data.' : '';
+    banner.hidden = !info.running;
+    fill(banner, info.running ? [h('strong', null, 'Deleting is switched off while a job is running.'), h('span', null, 'Wait for it to finish, or stop it on the Make page, then come back.')] : []);
   }
   function paint() {
     list.replaceChildren(...Object.entries(info.inventory).map(([k, v], i) => {
@@ -33,7 +35,7 @@ export async function render(root) {
       info = {...info, inventory: r.inventory}; word.input.value = ''; paint(); toast('Deleted. A database backup was saved first.', {seconds: 6});
     } catch (e) { msg.textContent = e.message; msg.setAttribute('role', 'alert'); sync(); }
   };
-  root.append(h('div', {class: 'stack'}, h('p', {class: 'page-lead'}, 'Delete generated data for a fresh start. This is the only place with a wipe. Footage, music, samples, models, settings and your YouTube sign-in are never touched.'),
+  root.append(h('div', {class: 'stack'}, banner, h('p', {class: 'page-lead'}, 'Delete generated data for a fresh start. This is the only place with a wipe. Footage, music, samples, models, settings and your YouTube sign-in are never touched.'),
     h('fieldset', null, h('legend', null, 'Choose what to delete'), list), word.el, go, msg));
   paint();
 }

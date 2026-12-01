@@ -5,7 +5,7 @@ import * as look from './setup/look.js';
 import * as samples from './setup/samples.js';
 import * as data from './setup/data.js';
 
-const PAGES = [['models', 'Models', models], ['voice', 'Voice and narration', voice], ['look', 'Video look', look], ['samples', 'Style samples', samples], ['data', 'Data and reset', data]];
+const PAGES = [['models', 'Models', {render: b => models.render(b, 'models')}], ['quality', 'Quality', {render: b => models.render(b, 'quality')}], ['maintenance', 'Maintenance', {render: b => models.render(b, 'maintenance')}], ['voice', 'Voice and narration', voice], ['look', 'Video look', look], ['samples', 'Style samples', samples], ['data', 'Data and reset', data]];
 
 export function titleFor(rest) {
   const page = PAGES.find(p => p[0] === rest[0]);

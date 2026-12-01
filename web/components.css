@@ -162,3 +162,10 @@ summary::before{content:"";width:8px;height:8px;border-right:2px solid currentCo
 details[open]>summary::before{transform:rotate(45deg)}
 summary.btn::before,.more summary::before{display:none}
 .dropped{border-top:1px solid var(--line)}
+.checklist{display:flex;flex-direction:column;gap:var(--space-3)}
+.check-item{display:flex;gap:var(--space-3);align-items:flex-start}
+.check-item .chip{flex:none;min-width:130px;justify-content:flex-start}
+.check-item .fix{overflow-wrap:anywhere;font-size:var(--text-s)}
+.extras>summary{min-height:32px;color:var(--dim);font-weight:400}
+.extras[open]{display:flex;flex-direction:column;gap:var(--space-2)}
+.extras[open]>summary{margin-bottom:var(--space-1)}

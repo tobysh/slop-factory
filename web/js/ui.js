@@ -53,6 +53,11 @@ export function chip(state, detail) {
   return h('span', {class: `chip ${role}`}, icon(shape), detail ? `${label}: ${detail}` : label);
 }
 
+/** A chip with its own label, for things that are not story states (for example a setup check). */
+export function badge(shape, role, label) {
+  return h('span', {class: `chip ${role}`}, icon(shape), label);
+}
+
 export function announce(message) {
   const live = document.getElementById('announce');
   live.textContent = '';

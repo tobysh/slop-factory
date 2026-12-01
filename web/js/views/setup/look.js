@@ -53,7 +53,10 @@ export async function render(root) {
     controls[key] = ctl;
     return el;
   }
-  const groups = CONTROLS.map(([title, items]) => h('fieldset', {class: 'panel stack'}, h('legend', null, title), items.map(([k, l, kind, extra, fmt]) => build(k, l, kind, kind === 'select' ? extra : extra, fmt))));
+  const resetKeys = keys => { const g = genre.input.value; const src = g ? {...base} : s.video_defaults; setValues(Object.fromEntries(keys.map(k => [k, src[k]]))); bar.markDirty(); queue(); };
+  const group = (title, kids, onReset) => h('details', {class: 'panel stack', open: true}, h('summary', null, title), kids,
+    h('button', {class: 'btn sm', type: 'button', onclick: onReset}, `Reset ${title.toLowerCase()}`));
+  const groups = CONTROLS.map(([title, items]) => group(title, items.map(([k, l, kind, extra, fmt]) => build(k, l, kind, extra, fmt)), () => resetKeys(items.map(i => i[0]))));
   const values = () => Object.fromEntries(Object.entries(controls).map(([k, el]) => [k, el.type === 'checkbox' ? el.checked : ['range', 'number'].includes(el.type) ? Number(el.value) : el.value]));
   const setValues = v => { for (const [k, val] of Object.entries(v)) { const el = controls[k]; if (!el) continue; if (el.type === 'checkbox') el.checked = !!val; else el.value = val; } labels(); };
   const labels = () => { for (const [k, [out, fmt]] of Object.entries(outputs)) { const v = Number(controls[k].value); out.textContent = fmt === 'x' ? v.toFixed(2) + '×' : Math.round(v * 100) + '%'; } };
@@ -75,10 +78,10 @@ export async function render(root) {
     finally { busy = false; if (again || mine !== revision) preview(); }
   }
   const queue = () => { labels(); revision++; clearTimeout(timer); timer = setTimeout(preview, 550); };  // refresh automatically after edits
-  const reset = h('button', {class: 'btn', type: 'button', onclick: () => { const g = genre.input.value; setValues(g ? base : s.video_defaults); bar.markDirty(); queue(); }}, 'Reset design');
-  genre.input.addEventListener('change', () => { const g = genre.input.value; setValues({...base, ...(g ? genres[g] || {} : {})}); reset.textContent = g ? 'Use the default design' : 'Reset design'; queue(); });
-  const layout = h('div', {class: 'look'}, h('div', {class: 'stack'}, genre.el, h('fieldset', {class: 'panel stack'}, h('legend', null, 'Preview scene'), pv.format.el, pv.stage.el, pv.title.el, pv.caption.el, pv.footage.el,
-    h('p', {class: 'hint'}, 'Sample text is for previewing. Rendered videos use each story’s own title and narration.')), groups),
+  const reset = h('button', {class: 'btn', type: 'button', onclick: () => { const g = genre.input.value; setValues(g ? base : s.video_defaults); bar.markDirty(); queue(); }}, 'Reset whole design');
+  genre.input.addEventListener('change', () => { const g = genre.input.value; setValues({...base, ...(g ? genres[g] || {} : {})}); reset.textContent = g ? 'Use the default design' : 'Reset whole design'; queue(); });
+  const layout = h('div', {class: 'look'}, h('div', {class: 'stack'}, genre.el, group('Preview scene and footage', [pv.format.el, pv.stage.el, pv.title.el, pv.caption.el, pv.footage.el,
+    h('p', {class: 'hint'}, 'Sample text is for previewing. Rendered videos use each story’s own title and narration.')], () => { pv.format.input.value = 'vertical'; pv.stage.input.value = 'title'; pv.title.input.value = 'My landlord charged rent for my houseplant.'; pv.caption.input.value = 'It was printed on a cushion.'; pv.footage.input.value = ''; queue(); }), groups),
     h('aside', {class: 'look-preview', 'aria-label': 'Preview'}, image, pmsg, reset));
   root.addEventListener('input', queue);
   root.addEventListener('change', queue);

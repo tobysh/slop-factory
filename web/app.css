@@ -71,6 +71,8 @@ main:has(.review){max-width:1500px}
   .clip{flex-wrap:wrap}
   .poster{width:56px}
   .clip-end{flex-direction:row;align-items:center;flex-wrap:wrap;flex-basis:100%}
+  .decide{bottom:57px;margin-left:calc(-1*var(--space-4));margin-right:calc(-1*var(--space-4));padding-left:var(--space-4);padding-right:var(--space-4);border-radius:0}
+  .viewer{padding:var(--space-4)}
   #toasts{left:var(--space-4);right:var(--space-4);bottom:132px;max-width:none}
 }
 /* 400% zoom and large text: nothing has a fixed height, so content reflows instead of clipping */

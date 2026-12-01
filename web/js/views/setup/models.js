@@ -1,12 +1,13 @@
-import {api, h} from '../../api.js';
+import {api, h, fill} from '../../api.js';
 import {field, text, number, select, check, saveBar} from '../../form.js';
-import {confirmDialog, toast} from '../../ui.js';
+import {badge, confirmDialog} from '../../ui.js';
 
 const TASKS = {premises: 'Story ideas', beats: 'Outlines', write: 'Writing', repair: 'Corrections and repairs', continuity: 'Continuity checks', score: 'Quality scoring', compare: 'Sample comparisons', metadata: 'Titles and upload details'};
 const BACKENDS = [['api', 'Anthropic API key'], ['cli', 'Claude Code login (claude -p)'], ['local', 'Local model · Ollama (no Claude usage)'], ['hybrid', 'Hybrid · local planning and checks, Claude Code writing']];
 const RETENTION = [[0, 'Forever'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days']];
 
-export async function render(root) {
+/** One module builds the fields; each Setup page attaches its own part and saves only its own settings. part: models, quality or maintenance. */
+export async function render(root, part = 'models') {
   const d = await api('/api/status');
   const s = d.settings;
   const retention = RETENTION.some(([v]) => v === s.reject_retention_days) ? RETENTION : [...RETENTION, [s.reject_retention_days, `${s.reject_retention_days} days`]];
@@ -35,7 +36,7 @@ export async function render(root) {
   const refreshBtn = h('button', {class: 'btn', type: 'button'}, 'Refresh model list');
   const checkBtn = h('button', {class: 'btn', type: 'button'}, 'Check local models');
   let installed = [];
-  function fill(models) {
+  function fillModels(models) {
     installed = [...new Set(models)].sort();
     const fillOne = (sel, blank, current) => {
       const opts = [...(blank ? [h('option', {value: ''}, blank)] : []), ...installed.map(m => h('option', {value: m}, m))];
@@ -50,7 +51,7 @@ export async function render(root) {
   const localValues = () => ({url: f.url.input.value.trim(), model: f.model.input.value.trim(), context: +f.context.input.value});
   async function loadModels() {
     refreshBtn.disabled = true; msg.textContent = 'Loading installed models from Ollama…';
-    try { const r = await api('/api/local/models?url=' + encodeURIComponent(f.url.input.value.trim())); tasks.forEach(([k, fl]) => { fl.input.dataset.v = fl.input.value; }); fill(r.models);
+    try { const r = await api('/api/local/models?url=' + encodeURIComponent(f.url.input.value.trim())); tasks.forEach(([k, fl]) => { fl.input.dataset.v = fl.input.value; }); fillModels(r.models);
       msg.textContent = r.models.length ? `${r.models.length} installed models available.` : 'No local models installed on this Ollama server. Download one with ollama pull, then refresh.'; }
     catch (e) { msg.textContent = 'Could not load models. ' + e.message; }
     finally { refreshBtn.disabled = false; }
@@ -66,7 +67,7 @@ export async function render(root) {
     localBox.hidden = !local; refreshBtn.hidden = checkBtn.hidden = !local;
     f.write.input.disabled = f.score.input.disabled = b !== 'api';
     tasks.forEach(([k, fl]) => { if (k === 'write' || k === 'repair') fl.input.disabled = b === 'hybrid'; });
-    if (local && !installed.length) loadModels();
+    if (local && part === 'models' && !installed.length) loadModels();
   }
   f.backend.input.addEventListener('change', showBackend);
 
@@ -84,23 +85,31 @@ export async function render(root) {
     } catch (e) { pruneMsg.textContent = e.message; }
   };
 
-  const ready = h('details', {class: 'panel'}, h('summary', null, 'Setup checks'), h('div', {id: 'ready'}, 'Checking…'));
-  api('/api/readiness').then(r => ready.querySelector('#ready').replaceChildren(h('p', null, `Stories: ${r.stories_ready ? 'ready' : 'needs attention'} · Videos: ${r.videos_ready ? 'ready' : 'needs attention'}`),
-    h('ul', null, r.checks.map(c => h('li', null, h('strong', null, `${c.name}: ${c.state === 'warning' ? 'optional' : c.state}. `), c.detail, c.fix ? h('div', {class: 'dim'}, c.fix) : null))))).catch(e => { ready.querySelector('#ready').textContent = e.message; });
-  if (!(s.has_ffmpeg)) ready.open = true;
+  const STATE = {ready: ['approved', 'ready', 'Ready'], warning: ['review_state', 'attention', 'Optional']};
+  const checks = h('div', {class: 'checks'}, h('p', {class: 'dim'}, 'Checking your setup…'));
+  const readyHeading = h('h2', null, 'Setup checks');
+  api('/api/readiness').then(r => fill(checks,
+    h('p', {role: 'status'}, `Stories: ${r.stories_ready ? 'ready' : 'needs attention'} · Videos: ${r.videos_ready ? 'ready' : 'needs attention'}`),
+    h('ul', {class: 'plain checklist'}, r.checks.map(c => {
+      const [shape, role, label] = STATE[c.state] || ['failed', 'problem', 'Needs attention'];
+      return h('li', {class: 'check-item'}, badge(shape, role, label), h('div', null, h('strong', null, c.name), h('div', {class: 'dim'}, c.detail), c.fix ? h('div', {class: 'fix'}, c.fix) : null));
+    })))).catch(e => fill(checks, h('p', {role: 'alert'}, e.message)));
 
-  const form = h('div', {class: 'stack settings'}, ready,
-    h('h2', null, 'Story generation'), f.backend.el, f.pass.el, localBox, h('div', {class: 'actions'}, refreshBtn, checkBtn), msg,
-    h('h2', null, 'Rejected drafts'), f.keep.el, prune, pruneMsg,
-    h('h2', null, 'Quality and originality'), f.sim.el, f.rounds.el, f.wins.el, f.samples.el, f.workers.el, f.write.el, f.score.el, tog.continuity.el, tog.engagement.el, tog.bait.el);
-  const bar = saveBar(form, async () => {
-    await api('/api/settings', {local: localValues(), local_models: taskValues(), backend: f.backend.input.value, reject_retention_days: +f.keep.input.value,
-      pass_mean: f.pass.input.value, workers: f.workers.input.value, premise_sim: f.sim.input.value, samples_per_prompt: f.samples.input.value,
-      pairwise_rounds: f.rounds.input.value, pairwise_min_wins: f.wins.input.value, continuity: tog.continuity.input.checked,
-      engagement: tog.engagement.input.checked, comment_bait: tog.bait.input.checked,
-      models: {write: f.write.input.value, beats: f.write.input.value, score: f.score.input.value, compare: f.score.input.value, continuity: f.score.input.value}});
-    return 'Saved to config.json. New settings apply from the next batch.';
-  }, {label: 'Save models and quality'});
+  const pages = {
+    models: {body: [h('h2', null, 'Story generation'), f.backend.el, localBox, h('div', {class: 'actions'}, refreshBtn, checkBtn), msg],
+      save: () => ({local: localValues(), local_models: taskValues(), backend: f.backend.input.value}), label: 'Save models'},
+    quality: {body: [h('h2', null, 'Pass mark and originality'), f.pass.el, f.sim.el, f.rounds.el, f.wins.el, f.samples.el, f.workers.el,
+      h('h2', null, 'Claude models'), f.write.el, f.score.el, h('h2', null, 'Extra passes'), tog.continuity.el, tog.engagement.el, tog.bait.el],
+      save: () => ({pass_mean: f.pass.input.value, workers: f.workers.input.value, premise_sim: f.sim.input.value, samples_per_prompt: f.samples.input.value,
+        pairwise_rounds: f.rounds.input.value, pairwise_min_wins: f.wins.input.value, continuity: tog.continuity.input.checked,
+        engagement: tog.engagement.input.checked, comment_bait: tog.bait.input.checked,
+        models: {write: f.write.input.value, beats: f.write.input.value, score: f.score.input.value, compare: f.score.input.value, continuity: f.score.input.value}}), label: 'Save quality settings'},
+    maintenance: {body: [readyHeading, checks, h('h2', null, 'Rejected drafts'), f.keep.el, prune, pruneMsg],
+      save: () => ({reject_retention_days: +f.keep.input.value}), label: 'Save maintenance'},
+  };
+  const chosen = pages[part];
+  const form = h('div', {class: 'stack settings'}, chosen.body);
+  const bar = saveBar(form, async () => { await api('/api/settings', chosen.save()); return 'Saved to config.json. New settings apply from the next batch.'; }, {label: chosen.label});
   root.append(form, bar);
   showBackend();
 }
