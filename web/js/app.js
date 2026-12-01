@@ -64,7 +64,9 @@ const run = document.getElementById('run');
 const runText = document.getElementById('run-text');
 const runBar = document.getElementById('run-bar');
 const runFill = document.getElementById('run-fill');
-let lastSaid = '';
+let lastSaid = '', lastJob = false;
+const onMake = () => (location.hash.replace(/^#\/?/, '').split('/')[0] || 'make') === 'make';  // the Make page has its own summary and Stop
+window.addEventListener('hashchange', () => { run.hidden = !lastJob || onMake(); });
 document.getElementById('run-stop').onclick = async () => { try { await api('/api/stop', {}); announce('Stopping the run'); poll(); } catch (e) { announce(e.message); } };
 function elapsed(job) {
   const s = Math.max(0, Math.floor((job.finished || Date.now() / 1000) - job.started));
@@ -74,7 +76,8 @@ async function poll() {
   let data;
   try { data = await api('/api/run'); } catch { return schedule(8000); }
   const {job, queue, counts} = data;
-  run.hidden = !job.running;
+  lastJob = job.running;
+  run.hidden = !job.running || onMake();
   if (job.running) {
     const phase = job.phase === 'videos' ? 'Rendering videos' : job.phase === 'upload' ? 'Uploading' : 'Writing stories';
     const done = counts.approved || 0;

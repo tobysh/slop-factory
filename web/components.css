@@ -148,3 +148,15 @@ fieldset.panel{margin:0}
 .btn[aria-pressed="true"]{background:var(--signal);color:var(--on-signal);border-color:var(--signal)}
 .grow{flex:1 1 220px}
 @media (forced-colors:active){.bar-track>i{background:Highlight}}
+
+.custom-length{display:inline-flex;align-items:center;gap:var(--space-2);margin-left:var(--space-2)}
+.custom-length input{width:88px}
+.stepper{list-style:none;margin:var(--space-2) 0;padding:0;display:flex;flex-wrap:wrap;gap:var(--space-1)}
+.stepper li{padding:2px var(--space-2);border:1px solid var(--line);border-radius:999px;font-size:var(--text-s);color:var(--dim)}
+.stepper li.done{color:var(--ready);border-color:var(--ready)}
+.stepper li.now{color:var(--on-signal);background:var(--signal);border-color:var(--signal);font-weight:600}
+summary{gap:var(--space-2)}
+summary::before{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s;flex:none}
+details[open]>summary::before{transform:rotate(45deg)}
+summary.btn::before,.more summary::before{display:none}
+.dropped{border-top:1px solid var(--line)}

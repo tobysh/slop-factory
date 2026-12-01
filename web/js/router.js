@@ -31,6 +31,7 @@ export async function render() {
   } catch (e) {
     view.replaceChildren(Object.assign(document.createElement('p'), {textContent: e.message, role: 'alert'}));
   }
+  syncDisclosures();
   if (!first) { heading.focus({preventScroll: false}); announce(`${title}`); }  // never steal focus on the first load
   first = false;
 }
@@ -39,3 +40,9 @@ export function start() {
   window.addEventListener('hashchange', render);
   return render();
 }
+
+/** details/summary already toggles, but an explicit aria-expanded makes the state announced the same way everywhere. */
+export function syncDisclosures(root = document) {
+  root.querySelectorAll('details > summary').forEach(sum => sum.setAttribute('aria-expanded', String(sum.parentElement.open)));
+}
+document.addEventListener('toggle', e => { if (e.target instanceof HTMLDetailsElement) syncDisclosures(e.target.parentElement || document); }, true);
