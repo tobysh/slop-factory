@@ -188,6 +188,9 @@ SHORT_FORM_TARGET_SHARE = (0.6, 1.25)  # ...and the body is within this share of
 LOCAL_WORD_OVERSHOOT = float(os.environ.get("STORY_LOCAL_OVERSHOOT", "1.0"))  # neutral by default; short-form adjustments are clamped to accepted bounds
 # Claude overshoots short targets by roughly 15-25% (537-566 words for a 459-word request), so it is asked for less.
 CLAUDE_WORD_FACTOR = float(os.environ.get("STORY_CLAUDE_LENGTH_FACTOR", "0.88"))
+# Long stories go the other way: Claude lands about 6% under what it is asked for, so asking for 88% put most 10 minute
+# drafts at the bottom edge of the accepted range (half were rejected as too short). Long-form asks for the target itself.
+CLAUDE_LONG_WORD_FACTOR = float(os.environ.get("STORY_CLAUDE_LONG_LENGTH_FACTOR", "1.0"))
 # The video stage speeds narration up to fit under the Shorts limit; a slight speed-up is inaudible, so accept it.
 SHORT_FORM_SPEEDUP = float(os.environ.get("STORY_SHORT_SPEEDUP", "1.10"))
 LENGTH_REPAIR_SLACK = 0.30  # drafts this close to the accepted range are edited to length instead of rewritten
@@ -1047,7 +1050,10 @@ def beat_ranges(beats: str, parts: int):
 
 def prompt_words(words):
     """Apply backend length adjustments without asking short drafts to exceed accepted limits."""
-    factor = LOCAL_WORD_OVERSHOOT if backend_for_stage("write") == "local" else CLAUDE_WORD_FACTOR
+    if backend_for_stage("write") == "local":
+        factor = LOCAL_WORD_OVERSHOOT
+    else:
+        factor = CLAUDE_WORD_FACTOR if words <= SHORT_FORM_MAX_WORDS else CLAUDE_LONG_WORD_FACTOR
     target = round(words * factor)
     if words <= SHORT_FORM_MAX_WORDS:
         lo, hi = length_bounds(words)

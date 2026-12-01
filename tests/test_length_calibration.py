@@ -80,6 +80,11 @@ class LocalOvershootTests(unittest.TestCase):
                 se.write_story('horror', premise, 459)
                 self.assertIn(expected, ask.call_args_list[0].args[1])
 
+    def test_claude_is_asked_for_the_full_target_on_long_stories_but_less_on_short_ones(self):
+        with patch.object(se, 'BACKEND', 'api'), patch.object(se, 'WPM', 170):
+            self.assertEqual(se.prompt_words(1700), 1700)  # long-form: asking for 88% put drafts at the edge of the range
+            self.assertLess(se.prompt_words(459), 459)    # short-form: Claude overshoots, so it is still asked for less
+
     def test_long_part_prompt_uses_overshoot(self):
         with patch.object(se, 'BACKEND', 'local'), patch.object(se, 'LOCAL_WORD_OVERSHOOT', 1.5):
             self.assertEqual(se.prompt_words(1000), 1500)
