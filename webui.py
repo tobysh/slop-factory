@@ -556,10 +556,28 @@ def get_story(sid):
 DECISIONS = {"approve": None, "needs_work": "rejected:needs_work", "reject": "rejected:human"}
 
 
-def decide_story(sid, decision, note="", rating=None):
+REASON_MAX = 8
+
+
+def clean_reasons(reasons):
+    """Short labels a person picked for a rejection (for example "weak hook"). At most a handful, each under 40 characters."""
+    if reasons in (None, ""):
+        return []
+    if not isinstance(reasons, list) or not all(isinstance(r, str) for r in reasons):
+        raise ValueError("Reasons must be a list of short labels.")
+    out = []
+    for r in reasons:
+        r = " ".join(r.split())[:40]
+        if r and r not in out:
+            out.append(r)
+    return out[:REASON_MAX]
+
+
+def decide_story(sid, decision, note="", rating=None, reasons=None):
     """A person's call on an engine-approved story. Approve keeps it (with an optional rating); Needs work and Reject move it
     to the Library as a rejected draft. Everything needed to undo is saved with the decision. "undo" puts it back."""
     note = str(note or "").strip()[:500]
+    reasons = clean_reasons(reasons)
     if decision != "undo" and decision not in DECISIONS:
         raise ValueError("Choose approve, needs_work, reject or undo.")
     if rating is not None:
@@ -590,7 +608,7 @@ def decide_story(sid, decision, note="", rating=None):
             raise ValueError("Only stories the engine approved can be reviewed here. Rescue a rejected draft from the Library first.")
         if review:
             raise ValueError("A decision is already saved for this story. Undo it first.")
-        entry = {"decision": decision, "note": note, "at": time.time(), "previous_status": status, "previous_rating": previous_rating}
+        entry = {"decision": decision, "note": note, "reasons": reasons, "at": time.time(), "previous_status": status, "previous_rating": previous_rating}
         new_status = DECISIONS[decision] or status
         if decision != "approve":
             entry["publish_was"] = _upload_status(sid)
@@ -602,7 +620,7 @@ def decide_story(sid, decision, note="", rating=None):
         con.close()
     if decision != "approve" and entry.get("publish_was") in ("review", "approved"):
         _set_upload(sid, "skipped", ("review", "approved"))  # a rejected story must never be uploaded
-    se.audit_event("human_decision", story_id=sid, decision=decision, note=note)
+    se.audit_event("human_decision", story_id=sid, decision=decision, note=note, reasons=reasons)
 
 
 def _upload_status(sid):
@@ -1250,7 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "queued": start_job("", 0, 0, 1, render=True, fmt=fmt,
                                                                    split_minutes=d.get("split_minutes", 0))})
             if path == "/api/story/decision":
-                decide_story(int(d["id"]), d.get("decision"), d.get("note"), d.get("rating"))
+                decide_story(int(d["id"]), d.get("decision"), d.get("note"), d.get("rating"), d.get("reasons"))
                 return self._json({"ok": True, "story": get_story(int(d["id"])), "calibration": calibration()})
             if path == "/api/story/rating":
                 set_rating(int(d["id"]), d.get("rating"))

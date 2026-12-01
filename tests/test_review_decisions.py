@@ -39,6 +39,14 @@ class DecisionTests(TempLibrary):
         self.assertEqual(self.row(2)["lifecycle"], "rejected")
         self.assertEqual(webui.query_stories({"show": "unrated"})["counts"]["review"], 0)
 
+    def test_rejection_reasons_are_saved_trimmed_and_limited(self):
+        webui.decide_story(1, "reject", note="", reasons=["Weak hook", "weak hook", "  Slow   middle ", ""] + [f"r{i}" for i in range(12)])
+        saved = webui.get_story(1)["human_review"]["reasons"]
+        self.assertEqual(saved[:3], ["Weak hook", "weak hook", "Slow middle"])
+        self.assertEqual(len(saved), webui.REASON_MAX)
+        with self.assertRaises(ValueError):
+            webui.decide_story(2, "reject", reasons="weak hook")
+
     def test_undo_restores_status_rating_and_inbox_membership(self):
         webui.decide_story(2, "reject", rating=3)
         webui.decide_story(2, "undo")

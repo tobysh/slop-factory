@@ -3,6 +3,7 @@ import {chip, confirmDialog, toast, announce} from '../ui.js';
 import {clipRow, poster} from './lists.js';
 
 const SITE = 'Story Engine';
+const REASONS = ['Weak hook', 'Slow middle', 'Confusing', 'Too similar to another', 'Not scary enough', 'Weak ending', 'Too graphic'];
 const keysOn = () => { try { return localStorage.getItem('se.keys') !== 'off'; } catch { return true; } };
 
 export function titleFor(rest) { return rest[0] ? 'Review a story' : 'Review'; }
@@ -72,6 +73,15 @@ export async function render(view, {rest}) {
       : h('p', {class: 'notice'}, 'No video yet. Approve the story, then render it from Publish.');
     const scores = Object.entries(s.scores || {}).filter(([, v]) => typeof v === 'number' && !Array.isArray(v));
     const feedback = s.status.startsWith('rejected:') ? (s.scores.rejection_feedback || s.scores.notes || '') : '';
+    const rejected = s.status.startsWith('rejected:');
+    const bars = scores.length ? h('section', {class: 'bars', 'aria-label': 'How the engine scored it'}, h('h3', null, 'Engine scores'),
+      scores.map(([k, v]) => h('div', {class: 'bar'}, h('span', {class: 'bar-label'}, k.replace(/_/g, ' ')),
+        h('span', {class: 'bar-track', role: 'meter', 'aria-label': k.replace(/_/g, ' '), 'aria-valuemin': '0', 'aria-valuemax': '10', 'aria-valuenow': String(v)}, h('i', {style: `width:${Math.max(0, Math.min(100, v * 10))}%`})),
+        h('span', {class: 'bar-value'}, String(v))))) : null;
+    const picked = new Set();
+    const chips = h('div', {class: 'reasons', role: 'group', 'aria-label': 'Reasons for Needs work or Reject (optional)'}, REASONS.map(r =>
+      h('button', {class: 'btn sm', type: 'button', 'aria-pressed': 'false', onclick: e => { const on = !picked.has(r); if (on) picked.add(r); else picked.delete(r); e.currentTarget.setAttribute('aria-pressed', String(on)); }}, r)));
+    viewer._reasons = () => [...picked];
     const bait = (s.scores && s.scores.comment_bait) || [];
     fill(viewer,
       h('div', {class: 'viewer-head'},
@@ -79,19 +89,18 @@ export async function render(view, {rest}) {
         h('div', {class: 'clip-meta'}, chip(s.lifecycle), h('span', null, `#${s.id}`), h('span', null, s.genre),
           h('span', null, `${s.words} words`), h('span', null, 'about ' + timecode(s.words / 2.8) + ' read aloud'),
           s.video_meta && s.video_meta.duration ? h('span', null, `video ${timecode(s.video_meta.duration)}`) : null)),
-      h('div', {class: 'viewer-body' + (s.has_video ? ' has-video' : '')},
-        h('div', {class: 'viewer-media'}, video),
-        h('article', {class: 'reading', 'aria-label': 'Story text'}, s.body.split(/\n{2,}/).map(p => h('p', null, p)))),
-      s.decision ? h('p', {class: 'panel'}, `You chose ${s.decision.replace('_', ' ')}${s.human_review.note ? `: ${s.human_review.note}` : ''}.`,
-        ' ', h('button', {class: 'btn sm', type: 'button', onclick: () => undo(s.id)}, 'Undo')) : null,
-      feedback ? h('section', {class: 'panel'}, h('h3', null, `Why the engine rejected it: ${s.status.slice(9).replace(/_/g, ' ')}`), h('p', null, feedback),
+      rejected ? h('section', {class: 'banner', role: 'note'}, h('strong', null, `The engine rejected this draft: ${s.status.slice(9).replace(/_/g, ' ')}.`),
+        feedback ? h('p', null, feedback) : null,
         h('button', {class: 'btn', type: 'button', onclick: () => rescue(s.id)}, 'Approve this draft anyway')) : null,
-      scores.length ? h('section', {class: 'panel'}, h('h3', null, 'How the engine scored it'),
-        h('dl', {class: 'scores'}, scores.map(([k, v]) => [h('dt', null, k.replace(/_/g, ' ')), h('dd', null, String(v))]))) : null,
+      h('div', {class: 'viewer-body' + (s.has_video ? ' has-video' : '')},
+        h('div', {class: 'viewer-media'}, video, bars),
+        h('article', {class: 'reading', 'aria-label': 'Story text'}, s.body.split(/\n{2,}/).map(p => h('p', null, p)))),
+      s.decision ? h('p', {class: 'panel'}, `You chose ${s.decision.replace('_', ' ')}${(s.human_review.reasons || []).length ? ` (${s.human_review.reasons.join(', ')})` : ''}${s.human_review.note ? `: ${s.human_review.note}` : ''}.`,
+        ' ', h('button', {class: 'btn sm', type: 'button', onclick: () => undo(s.id)}, 'Undo')) : null,
       bait.length ? h('p', {class: 'dim'}, 'Planted for comments: ' + bait.join(' · ')) : null,
       h('p', null, h('a', {href: `/api/story.txt?id=${s.id}`}, 'Download the text')),
       canDecide ? h('section', {class: 'decide', 'aria-label': 'Your decision'}, rate,
-        h('div', null, h('label', {for: 'note'}, 'Note (optional, kept with Needs work and Reject)'), note),
+        h('div', {class: 'field-note'}, chips, h('div', {class: 'grow'}, h('label', {for: 'note'}, 'Note (optional)'), note)),
         h('div', {class: 'actions'},
           h('button', {class: 'btn primary', type: 'button', onclick: () => decide('approve')}, 'Approve ', kbd('A')),
           h('button', {class: 'btn', type: 'button', onclick: () => decide('needs_work')}, 'Needs work ', kbd('N')),
@@ -106,7 +115,7 @@ export async function render(view, {rest}) {
     const id = story.id, title = story.title;
     const order = rows.map(r => r.id);
     try {
-      await api('/api/story/decision', {id, decision, note: viewer._note ? viewer._note() : '', rating: viewer._rating ? viewer._rating() : null});
+      await api('/api/story/decision', {id, decision, note: viewer._note ? viewer._note() : '', rating: viewer._rating ? viewer._rating() : null, reasons: viewer._reasons ? viewer._reasons() : []});
     } catch (e) { toast(e.message, {seconds: 8}); return; }
     const verb = {approve: 'Approved', needs_work: 'Sent back for work', reject: 'Rejected'}[decision];
     toast(`${verb}: ${title}`, {actionLabel: 'Undo', onAction: () => undo(id)});
