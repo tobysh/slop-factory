@@ -485,6 +485,7 @@ def query_stories(params):
     if not params.get("show"):  # rejected drafts appear only when asked for ("all" or "rejected")
         rows = [r for r in rows if r["status"] == "approved"]
     everything = len(rows)
+    by_state = dict(Counter(r["lifecycle"] for r in rows))
     counts = {"review": sum(needs_review(r) for r in rows),
               "render": sum(r["status"] == "approved" and not r["has_video"] for r in rows),
               "export": sum(bool(r["has_video"]) for r in rows)}
@@ -499,6 +500,9 @@ def query_stories(params):
              "missing": lambda r: r["status"] == "approved" and not r["has_video"], "ready": lambda r: r["has_video"]}
     if show in tests:
         rows = [r for r in rows if tests[show](r)]
+    if params.get("lifecycle"):  # comma separated lifecycle names, for the Library tabs
+        allowed = {name for name in str(params["lifecycle"]).split(",") if name}
+        rows = [r for r in rows if r["lifecycle"] in allowed]
     if params.get("video") in ("yes", "no"):
         rows = [r for r in rows if r["has_video"] == (params["video"] == "yes")]
     key = params.get("sort") if params.get("sort") in STORY_SORTS else "id"
@@ -523,7 +527,7 @@ def query_stories(params):
     pages = max(1, math.ceil(len(rows) / per))
     page = min(pages, max(1, int(params.get("page") or 1)))
     return {"rows": rows[(page - 1) * per: page * per], "total": len(rows), "everything": everything,
-            "page": page, "pages": pages, "per": per, "counts": counts, "sort": key, "dir": "desc" if descending else "asc"}
+            "page": page, "pages": pages, "per": per, "counts": counts, "lifecycles": by_state, "sort": key, "dir": "desc" if descending else "asc"}
 
 
 def get_story(sid):

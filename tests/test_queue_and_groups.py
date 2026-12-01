@@ -32,5 +32,19 @@ class PremiseGroupTests(TempLibrary):
         self.assertEqual(webui.query_stories({"show": "rejected"})["total"], 4)
 
 
+class LifecycleFilterTests(TempLibrary):
+    def test_tabs_filter_by_lifecycle_and_report_counts(self):
+        con = self.con()
+        for sid, status, rating in ((1, "approved", None), (2, "approved", 7), (3, "rejected:length", None)):
+            con.execute("INSERT INTO stories (id, created, genre, title, body, status, scores, human_rating) VALUES (?,?,?,?,?,?,?,?)",
+                        (sid, 0, "horror", f"T{sid}", "w", status, "{}", rating))
+        con.commit()
+        con.close()
+        page = webui.query_stories({"show": "all", "lifecycle": "needs_review,approved"})
+        self.assertEqual(sorted(r["id"] for r in page["rows"]), [1, 2])
+        self.assertEqual(page["lifecycles"], {"needs_review": 1, "approved": 1, "rejected": 1})
+        self.assertEqual([r["id"] for r in webui.query_stories({"show": "all", "lifecycle": "rejected"})["rows"]], [3])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -68,9 +68,9 @@ main:has(.review){max-width:1500px}
   .nav .badge{position:absolute!important;top:4px;right:calc(50% - 26px);margin:0!important}
   main{padding:var(--space-5) var(--space-4) 150px;scroll-padding-bottom:150px}
   h1{font-size:var(--text-xl)}
-  .clip{grid-template-columns:56px minmax(0,1fr)}
+  .clip{flex-wrap:wrap}
   .poster{width:56px}
-  .clip-end{grid-column:2;flex-direction:row;align-items:center;flex-wrap:wrap}
+  .clip-end{flex-direction:row;align-items:center;flex-wrap:wrap;flex-basis:100%}
   #toasts{left:var(--space-4);right:var(--space-4);bottom:132px;max-width:none}
 }
 /* 400% zoom and large text: nothing has a fixed height, so content reflows instead of clipping */

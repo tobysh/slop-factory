@@ -1,6 +1,6 @@
 import {api, h, fill, timecode} from '../api.js';
 import {chip, confirmDialog, toast, announce} from '../ui.js';
-import {clipRow, poster} from './lists.js';
+import {clipRow} from './lists.js';
 
 const SITE = 'Story Engine';
 const REASONS = ['Weak hook', 'Slow middle', 'Confusing', 'Too similar to another', 'Not scary enough', 'Weak ending', 'Too graphic'];
