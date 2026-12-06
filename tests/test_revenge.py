@@ -1,0 +1,34 @@
+import random
+import unittest
+
+import revenge_seeds
+import story_engine as se
+
+
+class RevengeSeedTests(unittest.TestCase):
+    def test_seed_lines_one_per_premise_and_varied(self):
+        lines = revenge_seeds.seed_lines(10, random.Random(1)).splitlines()
+        self.assertEqual(len(lines), 10)
+        self.assertEqual(len({l.split("Engine:")[1].split(". Antagonist")[0] for l in lines}), 10)
+        self.assertEqual(len(revenge_seeds.seed_lines(40, random.Random(2)).splitlines()), 40)
+
+    def test_genre_uses_status_reversal_rules(self):
+        self.assertIs(se.craft_for("revenge"), revenge_seeds.CRAFT)
+        self.assertIs(se.HEADLINES["revenge"], revenge_seeds.HEADLINE)
+        self.assertIsNot(se.craft_for("aita"), revenge_seeds.CRAFT)
+        self.assertNotIn("malicious compliance", se.GENRES["revenge"])
+
+    def test_premise_prompt_bans_old_template(self):
+        seen = {}
+        orig = se.ask_json
+        se.ask_json = lambda system, user, *a, **k: seen.setdefault("user", user) and {"premises": []}
+        try:
+            se.propose_premises("revenge", 3, [])
+        finally:
+            se.ask_json = orig
+        self.assertIn("Engine:", seen["user"])
+        self.assertIn("falsify", seen["user"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -74,6 +74,7 @@ import functools
 import inspect
 import app_config
 import horror_seeds
+import revenge_seeds
 import naming
 import character_names
 
@@ -208,10 +209,7 @@ GENRES = {
         "consequences, and a closing line that asks the viewer "
         "to judge (e.g. 'So... was I wrong?'). Never spell out the acronym AITA."
     ),
-    "revenge": (
-        "first-person revenge or malicious compliance story where a brazen abuse of power meets a costly, "
-        "clever comeuppance without anyone being seriously harmed."
-    ),
+    "revenge": revenge_seeds.GENRE_TEXT,
     "mystery": (
         "short first-person mystery with a strange discovery and a twist that recontextualises "
         "an early detail."
@@ -250,6 +248,7 @@ def genre_text(genre: str) -> str:
 # What the headline (shown on the opening card and read aloud first) should look like, per genre.
 HEADLINES = {
     "horror": horror_seeds.HEADLINE,
+    "revenge": revenge_seeds.HEADLINE,
     "askreddit": "the question being asked, 8-20 words, Title Case, ending in a question mark",
 }
 # Kept short: the headline is read aloud first and eats into the three-minute budget.
@@ -304,7 +303,7 @@ STORY_CRAFT = """- Build around a consequential conflict: make clear what the na
 
 def craft_for(genre):
     """Horror needs dread and an unresolved ending, the opposite of the conflict-and-closure default."""
-    return horror_seeds.CRAFT if genre == "horror" else STORY_CRAFT
+    return {"horror": horror_seeds.CRAFT, "revenge": revenge_seeds.CRAFT}.get(genre, STORY_CRAFT)
 
 
 HOOK_RULES = """- The hook decides whether anyone keeps watching. Open with a cold open: the single most shocking, specific
@@ -832,6 +831,12 @@ def propose_premises(genre: str, n: int, avoid: list[str]):
                          f"{horror_seeds.seed_lines(n)}\n\nDo NOT write any of these, the library is full of them:\n"
                          f"{horror_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.\n"
                          f"{horror_seeds.PREMISE_NOTE}")
+    elif genre == "revenge":
+        avoid = [a.split(" (twist:")[0][:110] for a in avoid[:12]]
+        premise_focus = (f"Each premise must be built from its own constraints below (use all of them):\n"
+                         f"{revenge_seeds.seed_lines(n)}\n\nDo NOT write any of these, the library is full of them:\n"
+                         f"{revenge_seeds.BANNED}\nWrite each premise as a specific, concrete situation, not a category.\n"
+                         f"{revenge_seeds.PREMISE_NOTE}")
     else:
         premise_focus = "Propose premises with room for a confrontation and escalating consequences."
     avoid_txt = "\n".join(f"- {a}" for a in avoid) or "(none yet)"
@@ -895,6 +900,7 @@ def plan_beats(genre: str, premise: dict, words: int) -> str:
     cast_rule = name_rule(premise)
     n_beats = max(6, words // 110)
     beats_ending = (horror_seeds.BEATS_ENDING if genre == "horror" else
+                    revenge_seeds.BEATS_ENDING if genre == "revenge" else
                     "Use the closing beats for the reveal, its explanation and a brief aftermath with emotional closure.")
     system = "You are a story structure planner. Reply with plain text only."
     user = f"""Plan a {words}-word story as {n_beats} beats.
@@ -960,9 +966,7 @@ GENRE_BAIT = {
                "dark, going to the basement alone, ignoring an obvious warning, staying one more night. The narrator "
                "gives a believable in-the-moment reason (tired, embarrassed, sure it was the cat), so it reads as "
                "human, not as lazy writing"),
-    "revenge": ("a smug, condescending target with lines viewers will love to hate (the rules-obsessed manager, the "
-                "neighbour who 'knows the bylaws'), and a payback just slightly over the top, so viewers argue "
-                "whether it went too far"),
+    "revenge": revenge_seeds.BAIT,
     "mystery": ("a clue that attentive viewers will spot before the narrator does, and a character so obviously "
                 "suspicious that viewers will call it early (whether or not they turn out to be right)"),
     "askreddit": ("one reply where the poster is clearly in the wrong but does not realise it, and one reply with "
@@ -979,8 +983,7 @@ WILD_BAIT = {
                "Viewers should argue about whether the narrator is reliable or whether it could really happen"),
     "aita": ("one demand or justification so outrageous that viewers argue about whether it is made up, said by the "
              "other person with complete sincerity and an absurdly specific reason"),
-    "revenge": ("a payback with one absurdly specific, slightly excessive detail (an exact number, an oddly "
-                "perfect coincidence) that makes viewers argue about whether it could really have happened"),
+    "revenge": revenge_seeds.WILD,
     "mystery": ("one clue that sounds ridiculous when stated plainly, but is consistent with everything else, so "
                 "viewers argue about whether it is a plot hole"),
     "askreddit": ("one reply with an unbelievable-but-sincere claim, stated deadpan, that viewers will argue is "
@@ -1287,6 +1290,7 @@ def write_story(genre: str, premise: dict, words: int, notes: str = "", previous
              "straight into the action (twelve words or fewer). No scene-setting preamble. Every paragraph "
              "adds a new development or raises the stakes. "
              + (horror_seeds.ENDING_RULE if genre == "horror" else
+                revenge_seeds.ENDING_RULE if genre == "revenge" else
                 "Resolve the twist and show a brief, concrete aftermath before the final line, "
                 "without a moral lecture or repetitive recap.")
             + (" Never summarise; dramatise with scenes, dialogue and concrete detail." if words > LONG_FORM_WORDS else "")
@@ -1522,7 +1526,7 @@ def normalise_scores(raw: dict) -> dict:
 
 def score_story(story: dict, words: int, genre: str = "") -> dict:
     system = "You are a tough, honest story editor. Reply with JSON only."
-    user = RUBRIC.format(words=words) + (horror_seeds.RUBRIC_NOTE if genre == "horror" else "") + bait_note(story) + f"\n\nTITLE: {story['title']}\n\nSTORY:\n{story['body']}"
+    user = RUBRIC.format(words=words) + {"horror": horror_seeds.RUBRIC_NOTE, "revenge": revenge_seeds.RUBRIC_NOTE}.get(genre, "") + bait_note(story) + f"\n\nTITLE: {story['title']}\n\nSTORY:\n{story['body']}"
 
     def valid(d):
         if not isinstance(d, dict) or any(to_score(d.get(k)) is None for k in SCORE_KEYS):
@@ -1568,6 +1572,7 @@ def judge_vs_sample(genre: str, story: dict, sample: str):
     a, b = (story["body"], sample) if cand_first else (sample, story["body"])
     system = "You are a tough, honest editor choosing stories for a narrated story channel. Reply with JSON only."
     criteria = (horror_seeds.JUDGE_NOTE if genre == "horror" else
+                revenge_seeds.JUDGE_NOTE if genre == "revenge" else
                 "Prefer consequential conflict and sharp dialogue over tame, summarised disputes.\n"
                 "Speaker turns, scene transitions and cause and effect must be clear to someone listening.\n"
                 "Prefer a resolved ending with an explained motive and a brief aftermath to an unexplained\n"

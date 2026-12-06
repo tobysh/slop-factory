@@ -43,12 +43,12 @@ class PromptTests(unittest.TestCase):
         premise = {"premise": "p", "twist": "t", "hook": ""}
         with patch.object(se, "BACKEND", "api"):
             horror = self.capture(se.write_story, "horror", premise, 400)
-            revenge = self.capture(se.write_story, "revenge", premise, 400)
+            other = self.capture(se.write_story, "aita", premise, 400)
         self.assertIn("psychological or body horror", horror)
         self.assertIn("never gory", horror)
         self.assertNotIn("emotional closure, reassurance", horror)
         self.assertNotIn("brief, concrete aftermath", horror)
-        self.assertIn("emotional closure, reassurance", revenge)
+        self.assertIn("emotional closure, reassurance", other)
 
     def test_beats_ending_differs(self):
         premise = {"premise": "p", "twist": "t"}
