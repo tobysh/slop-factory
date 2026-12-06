@@ -51,6 +51,13 @@ class RevengeSeedTests(unittest.TestCase):
         self.assertIn("present for the key scenes", revenge_seeds.CRAFT)
         self.assertNotIn("irreplaceable", revenge_seeds.BAIT)
 
+    def test_document_wins_and_ambushes_are_ruled_out(self):
+        self.assertIn("never the win", revenge_seeds.CRAFT)
+        self.assertIn("does not stage an ambush", revenge_seeds.CRAFT)
+        self.assertIn("At most four named people", revenge_seeds.CRAFT)
+        self.assertIn("read aloud", revenge_seeds.BANNED)
+        self.assertIn("unclear or contradictory", revenge_seeds.CONTINUITY_NOTE)
+
 
 if __name__ == "__main__":
     unittest.main()

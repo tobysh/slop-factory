@@ -399,6 +399,10 @@ BANNED = (
     "- the narrator is a junior, freelancer, intern, receptionist or part-timer whose only power is paperwork\n"
     "- a villain whose misdeed is cheating customers, a donor, a museum or an inspector\n"
     "- any premise where the narrator starts by agreeing to do something they know is wrong\n"
+    "- the win is a document, letter, statement or record read aloud, with the antagonist losing only a few minutes "
+    "of face (a taxi home, a missing photo)\n"
+    "- the narrator arrives at the confrontation carrying prepared evidence in an envelope, or has kept a "
+    "secret for years with no believable reason\n"
     "- a payoff that is a technicality: a clause, policy, bylaw, fee or page of a contract read out ('well, "
     "actually...') instead of the antagonist's own behaviour costing them something real\n"
     "- an antagonist whose offence only inconveniences the narrator, with no sympathetic person hurt in front "
@@ -454,6 +458,24 @@ CRAFT = """- This is a satisfying comeuppance story. It needs three things, and 
   behaviour, which costs them something they would miss (a client, a sponsor, a position, a house, their name in
   front of the people they wanted to impress), while the narrator or the wronged person ends clearly ahead.
   Let the antagonist dig the hole by repeating, doubling down or boasting; the narrator only stays calm.
+- A document, record or statement may confirm the win but is never the win. The antagonist must lose something
+  concrete and personal that they would miss: money, a position, a seat, a gift they had already promised to
+  other people, a deal, or their standing with the people they were performing for. Best of all, their own
+  boast or promise to an audience becomes the thing that costs them: they announce, promise or sell what is not
+  theirs, and have to face the people they told. Let them double down twice before the reveal so the viewer feels
+  the trap closing, without the narrator springing it.
+- The narrator does not stage an ambush. No hidden evidence prepared for the occasion: they answer what is
+  said to them, with something they would naturally have with them, or something that arrives on its own. If the
+  narrator kept a fact quiet, give a believable reason (they were never asked, they were grieving, they had no
+  reason to argue) and keep it modest.
+- Keep the cast small and the relationships clear to someone who is only listening. At most four named people in
+  the main scene. State each relationship once, in plain words ('my husband's mother', 'my sister', 'the
+  groom's father'), and do not mix words for the same person. Use names that sound clearly different, and a role
+  for anyone minor.
+- Official institutions behave realistically: a bank states balances and payoffs, a registry records ownership,
+  a solicitor drafts and reads wills. Do not have an institution say something outside its job.
+- The narrator ends clearly ahead, not only the person they helped. A kind gesture at the end is fine, but the
+  narrator's own position, money, role or standing must visibly improve first.
 - Use at most one coincidence (a relative in the right job, a witness in the right room) and plant it early.
 - It must hang together. Before writing, decide privately the cause chain: what the narrator holds, what the
   antagonist does about it, and why each step makes the next one happen. Every failure must have a reason a
@@ -529,7 +551,8 @@ PREMISE_NOTE = ("For revenge, give each premise an antagonist the viewer can't s
                 "off (a number or result). The narrator never schemes, lies, sabotages or is ordered to do something "
                 "wrong. The injustice must hurt a specific, sympathetic person in front of witnesses, and the payback must come "
                 "from the antagonist's own escalating behaviour and cost them something real, never a clause or a "
-                "technicality. Follow each constraint's arena: do not turn every premise into an office story. The constraints are loose "
+                "technicality, and the antagonist must lose something concrete they would miss, not just face. The narrator "
+                "does not stage an ambush. Follow each constraint's arena: do not turn every premise into an office story. The constraints are loose "
                 "inspiration: if two clash (a buzzword trait on a family villain, say), adapt or drop the part that does not fit "
                 "so the premise is believable.")
 
@@ -568,6 +591,10 @@ satisfying payback. Judge it for how satisfying it is, not for realism:
   nobody used it, unexplained), when an object or person is in two places, when numbers do not add up, when a plant
   (a named person, event or item) is never used, or when the key unravelling is reported secondhand instead of in
   scene. Also LOW when the antagonist is silent or unharmed in the final scene.
+- Score LOW (below 5 on twist) if the win is a document or statement read aloud and the antagonist loses
+  nothing concrete (money, position, a promised gift, a deal, standing) or only a moment of embarrassment, if
+  the narrator stages an ambush with prepared evidence, if more than four named people appear in the main scene
+  or relationships are hard to follow by ear, or if an institution says something outside its job.
 - Score LOW for a payoff that is a technicality (a clause, policy, bylaw or fee read out: 'well, actually'),
   a payoff that costs the antagonist nothing they would miss, more than one coincidence, a passive or complicit narrator, a payoff that happens off-screen, and a moral or karma speech.
 """
@@ -576,7 +603,8 @@ JUDGE_NOTE = """This is a revenge story. Judge which is more satisfying to hear:
 a blood-boiling, clearly stated injustice that hurts someone sympathetic in front of witnesses, a calm and honest narrator, an antagonist who causes their own downfall in
 escalating, specific steps in front of other people, and a scene where they have to face the narrator, who ends
 clearly better off. A win through a trick, a loophole, a technicality ('well, actually'), malicious compliance or sabotage, a faceless villain, a
-complicit narrator, a vague payoff, a long set-up or a moral lecture is a flaw. Penalise a story that does not hang together: unexplained failures, stray plants, numbers that do not add up,
+complicit narrator, a vague payoff, a long set-up or a moral lecture is a flaw. Penalise a win that is only a document read aloud, a narrator who stages an ambush, an antagonist who loses nothing
+they would miss, and a cast or family tree that is hard to follow by ear. Penalise a story that does not hang together: unexplained failures, stray plants, numbers that do not add up,
 objects that move without explanation, a payoff reported secondhand, or a silent antagonist at the end.
 Ignore differences in length."""
 
@@ -586,7 +614,10 @@ CONTINUITY_NOTE = """- a failure with no visible reason: something that could ha
 - numbers that do not add up (a saving, salary, contract value, count of days or weeks) or contradict each other
 - a named person, event or object introduced and never used again (a stray plant)
 - the main unravelling or payoff only reported secondhand ('someone told me the rest') instead of happening in scene
-- the antagonist absent or silent in the final scene, or suffering no consequence"""
+- the antagonist absent or silent in the final scene, or suffering no consequence
+- a family or cast whose relationships are unclear or contradictory (who is whose parent, spouse or child; two names
+  for one person; a relative called by a role that does not fit)
+- an institution (bank, court, registry, employer) saying or doing something outside what it really does"""
 
 BAIT = ("a smug, dismissive antagonist with one original, quotable line that viewers will repeat (invent it; do not use a "
         "stock phrase), and a narrator who is calm and polite throughout, so viewers argue about whether the "
