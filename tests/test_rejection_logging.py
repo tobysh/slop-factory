@@ -42,6 +42,7 @@ class RejectionLoggingTests(unittest.TestCase):
             stack.enter_context(patch.object(se, 'PASS_MIN', 5))
             stack.enter_context(patch.object(se, 'BACKEND', 'api'))
             stack.enter_context(patch.object(se, 'WPM', 170))
+            stack.enter_context(patch.object(se, 'voice_speed', return_value=1.0))  # not the local config's speed
             stack.enter_context(contextlib.redirect_stdout(output))
             se.STOP.clear()
             self.addCleanup(se.STOP.clear)
@@ -53,7 +54,8 @@ class RejectionLoggingTests(unittest.TestCase):
             self.assertTrue(all(json.loads(row[0])['rejection_feedback'] for row in rows))
         text = output.getvalue()
         self.assertIn('draft 1/3 | wrong length:', text)
-        self.assertIn('platform limit 62-176 seconds', text)
+        self.assertIn('accepted 62-194 seconds', text)  # the platform limit plus the fit-to-length speed-up
+        self.assertNotIn('voice speed;', text)
         self.assertIn('draft 2/3 | continuity:', text)
         self.assertIn('The key changes hands without explanation.', text)
         self.assertIn('scores below minimum 5: voice=4', text)

@@ -25,7 +25,7 @@ class CalibrationTests(unittest.TestCase):
         (self.root / 'videos' / f'{n:05d}.json').write_text(json.dumps({'story_id': n, 'duration': duration}))
 
     def calibrate(self, **env):
-        env = {'VIDEO_OUT': str(self.root / 'videos'), **env}
+        env = {'VIDEO_OUT': str(self.root / 'videos'), 'VIDEO_SPEED': '1.0', **env}  # not the local config's speed
         with patch.dict(os.environ, env), patch.object(se, 'DB_PATH', self.db_path):
             os.environ.pop('STORY_WPM', None) if 'STORY_WPM' not in env else None
             return se.calibrate_wpm()
@@ -49,8 +49,37 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(self.calibrate(STORY_WPM='150'), (150, 0))
         self.assertEqual(self.calibrate(VIDEO_OUT=str(self.root / 'nope')), (se.DEFAULT_WPM, 0))
 
+    def test_default_rate_follows_voice_speed(self):
+        self.assertEqual(self.calibrate(), (se.DEFAULT_WPM, 0))
+        self.assertEqual(self.calibrate(VIDEO_SPEED='1.3'), (round(se.DEFAULT_WPM * 1.3), 0))
+
+    def test_measured_rate_is_converted_to_the_current_speed(self):
+        for n in (1, 2, 3):  # rendered at 1.0x: 200 wpm
+            (self.root / 'videos' / f'{n:05d}.json').write_text(json.dumps(
+                {'story_id': n, 'duration': 60.6, 'voice_speed': 1.0}))
+        self.assertEqual(self.calibrate(VIDEO_SPEED='1.5'), (300, 3))
+
+    def test_apply_voice_speed_refreshes_rate_and_short_form_limit(self):
+        with patch.dict(os.environ, {'VIDEO_SPEED': '1.0'}), patch.object(se, 'DB_PATH', self.db_path), \
+                patch.object(se, 'WPM', 0), patch.object(se, 'SHORT_FORM_MAX_WORDS', 0), \
+                patch.dict(os.environ, {'VIDEO_OUT': str(self.root / 'nope')}):
+            os.environ.pop('STORY_WPM', None)
+            se.apply_voice_speed(1.2)
+            self.assertEqual(se.WPM, round(se.DEFAULT_WPM * 1.2))
+            self.assertEqual(se.SHORT_FORM_MAX_WORDS, 3 * se.WPM)
+
 
 class AcceptanceTests(unittest.TestCase):
+    def test_reported_range_is_the_enforced_one(self):
+        lo_s, hi_s = se.accepted_seconds()
+        with patch.object(se, 'WPM', 120), patch.object(se, 'SHORT_FORM_MAX_WORDS', 1000):  # 2 words per second
+            top = se.length_bounds(360, 'T')[1]  # 360 words: the time limit, not the target share, is the cap
+            self.assertAlmostEqual(se.spoken_seconds('T', ' '.join(['w'] * top)), hi_s, delta=1.5)
+            self.assertTrue(se.length_ok(360, 'T', ' '.join(['w'] * top)))
+            self.assertFalse(se.length_ok(360, 'T', ' '.join(['w'] * (top + 1))))
+        self.assertEqual(lo_s, se.SHORT_FORM_SECONDS[0])
+        self.assertGreater(hi_s, se.SHORT_FORM_SECONDS[1])
+
     def test_short_form_seconds_boundaries(self):
         with patch.object(se, 'WPM', 120):  # 2 words per second
             body = lambda n: ' '.join(['w'] * n)

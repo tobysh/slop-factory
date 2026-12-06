@@ -179,10 +179,20 @@ def calibrate_wpm():
             return round(rates[mid] if len(rates) % 2 else (rates[mid - 1] + rates[mid]) / 2), len(rates)
     except Exception:
         pass
-    return DEFAULT_WPM, 0
+    # No measurements: the default is a 1.0x rate, so it follows the configured voice speed like measured ones do.
+    return round(DEFAULT_WPM * voice_speed()), 0
 
 
 WPM, WPM_SAMPLES = calibrate_wpm()
+
+
+def apply_voice_speed(speed):
+    """The voice speed changed (Setup page): refresh the speaking rate and the limits derived from it, so the
+    word-count checks describe the video that will really be rendered."""
+    global WPM, WPM_SAMPLES, SHORT_FORM_MAX_WORDS
+    os.environ["VIDEO_SPEED"] = f"{float(speed):g}"
+    WPM, WPM_SAMPLES = calibrate_wpm()
+    SHORT_FORM_MAX_WORDS = 3 * WPM
 LENGTH_TOLERANCE = 0.18   # long-form drafts more than this far from the target word count are rejected
 SHORT_FORM_SECONDS = (62, 176)  # short-form drafts are accepted when the estimated spoken time is in this range
 SHORT_FORM_TARGET_SHARE = (0.6, 1.25)  # ...and the body is within this share of the target word count
@@ -1064,6 +1074,12 @@ def prompt_words(words):
     return target
 
 
+def accepted_seconds():
+    """The spoken-time range length_bounds() really enforces: the platform limits, with the top raised by the
+    narration speed-up the video stage may apply to fit (so the message and the check always agree)."""
+    return SHORT_FORM_SECONDS[0], round(SHORT_FORM_SECONDS[1] * SHORT_FORM_SPEEDUP)
+
+
 def spoken_seconds(title, body):
     return (len(str(title).split()) + len(body.split())) / WPM * 60 + VIDEO_TAIL_SECONDS
 
@@ -1860,7 +1876,10 @@ def run(genre: str, count: int, words: int, db_path: str = DB_PATH, workers: int
                 lo, hi = length_bounds(words, story["title"])
                 direction = "too short. Expand scenes with more dialogue and detail" if wc < lo else "too long. Tighten"
                 if words <= SHORT_FORM_MAX_WORDS:
-                    spoken = f"about {spoken_seconds(story['title'], story['body']):.0f} seconds spoken; platform limit {SHORT_FORM_SECONDS[0]}-{SHORT_FORM_SECONDS[1]} seconds"
+                    lo_s, hi_s = accepted_seconds()
+                    speed_note = f" at {voice_speed():g}x voice speed" if abs(voice_speed() - 1.0) > 0.005 else ""
+                    spoken = (f"about {spoken_seconds(story['title'], story['body']):.0f} seconds spoken{speed_note}; "
+                              f"accepted {lo_s}-{hi_s} seconds")
                 else:
                     spoken = f"target {words}"
                 change = f"cut about {wc - hi + 15} words" if wc > hi else f"add about {lo - wc + 15} words"

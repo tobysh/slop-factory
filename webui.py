@@ -949,6 +949,7 @@ def apply_settings(d):
             del vs.GENRE_APPEARANCE[genre]
     if narration is not None:
         vs.NARRATION.update(narration)
+        se.apply_voice_speed(vs.NARRATION["speed"])
     if d.get("backend") in ("api", "cli", "local", "hybrid"):
         se.BACKEND = d["backend"]
     if "reject_retention_days" in d:
