@@ -455,6 +455,24 @@ CRAFT = """- This is a satisfying comeuppance story. It needs three things, and 
   front of the people they wanted to impress), while the narrator or the wronged person ends clearly ahead.
   Let the antagonist dig the hole by repeating, doubling down or boasting; the narrator only stays calm.
 - Use at most one coincidence (a relative in the right job, a witness in the right room) and plant it early.
+- It must hang together. Before writing, decide privately the cause chain: what the narrator holds, what the
+  antagonist does about it, and why each step makes the next one happen. Every failure must have a reason a
+  listener can see: if the thing the narrator left behind could have prevented a problem, say what stopped
+  anyone using it (the antagonist forbade it, deleted it, ignored it, or did not know it existed).
+- Plant and pay off. Every named person, object, event or number is used later or cut: no stray plants (a 'signing'
+  or a 'binder' that never matters). The ending must use something established in the first half, and no key
+  fact may first appear in the last third.
+- Keep the physical and numeric facts consistent. An object is in one place at a time and gets to the next scene
+  in a way the listener can follow. Numbers must add up: a saving, a salary, a contract value, a count of days. Pick
+  a few figures, keep them simple, and reuse them.
+- The narrator is present for the key scenes, or hears them live (a call, a voicemail, a message in the moment).
+  Do not report the main unravelling secondhand ('a former colleague told me the rest'): put the narrator on the
+  phone, in the room, or reading the message as it arrives.
+- The antagonist must face the narrator, or the consequence, in scene and say something that damns them: a line
+  of denial, excuse or a doubling-down. They are never silent. Their cost is real and personal, not only the
+  company's loss.
+- Do not copy the calibration examples, the sample lines or the prompt's own quotes ('nobody is irreplaceable', 'name
+  your number', 'do you know who I am'). Write the antagonist's own lines in their own voice.
 - The narrator is honest, calm and capable from the first line. They are never ordered to do something wrong,
   never agree to a scheme, and do not lie, forge, sabotage or leak private data. Their power is a fact, a
   document, a skill, a role or a patience that the antagonist ignored. Do not open with a moral dilemma or a
@@ -546,6 +564,10 @@ satisfying payback. Judge it for how satisfying it is, not for realism:
 - structure: set-up is quick and specific. The unravelling is a sequence with quoted lines and, where it is a
   work story, numbers and time markers. There is a scene where the antagonist or the person above them has to
   face the narrator.
+- coherence: score LOW (below 5 on structure) when a failure has no visible reason (a resource was available and
+  nobody used it, unexplained), when an object or person is in two places, when numbers do not add up, when a plant
+  (a named person, event or item) is never used, or when the key unravelling is reported secondhand instead of in
+  scene. Also LOW when the antagonist is silent or unharmed in the final scene.
 - Score LOW for a payoff that is a technicality (a clause, policy, bylaw or fee read out: 'well, actually'),
   a payoff that costs the antagonist nothing they would miss, more than one coincidence, a passive or complicit narrator, a payoff that happens off-screen, and a moral or karma speech.
 """
@@ -554,11 +576,21 @@ JUDGE_NOTE = """This is a revenge story. Judge which is more satisfying to hear:
 a blood-boiling, clearly stated injustice that hurts someone sympathetic in front of witnesses, a calm and honest narrator, an antagonist who causes their own downfall in
 escalating, specific steps in front of other people, and a scene where they have to face the narrator, who ends
 clearly better off. A win through a trick, a loophole, a technicality ('well, actually'), malicious compliance or sabotage, a faceless villain, a
-complicit narrator, a vague payoff, a long set-up or a moral lecture is a flaw. Ignore differences in length."""
+complicit narrator, a vague payoff, a long set-up or a moral lecture is a flaw. Penalise a story that does not hang together: unexplained failures, stray plants, numbers that do not add up,
+objects that move without explanation, a payoff reported secondhand, or a silent antagonist at the end.
+Ignore differences in length."""
 
-BAIT = ("a smug, dismissive antagonist with one quotable line that viewers will repeat ('nobody is irreplaceable', "
-        "'family helps family', 'do you know who I am'), and a narrator who is calm and polite throughout, so viewers "
-        "argue about whether the payback was fair or went too far")
+CONTINUITY_NOTE = """- a failure with no visible reason: something that could have prevented the problem was available (a binder,
+  a record, a person, a warning) but the story never says why nobody used it
+- an object, document or person that is in two places, or reaches a scene with no explanation
+- numbers that do not add up (a saving, salary, contract value, count of days or weeks) or contradict each other
+- a named person, event or object introduced and never used again (a stray plant)
+- the main unravelling or payoff only reported secondhand ('someone told me the rest') instead of happening in scene
+- the antagonist absent or silent in the final scene, or suffering no consequence"""
+
+BAIT = ("a smug, dismissive antagonist with one original, quotable line that viewers will repeat (invent it; do not use a "
+        "stock phrase), and a narrator who is calm and polite throughout, so viewers argue about whether the "
+        "payback was fair or went too far")
 
 WILD = ("one absurdly specific, deadpan detail inside the unravelling (the exact fee quoted on the call, the exact "
         "number of days a client waited, a rival's sign printed before the narrator had even left, the exact "

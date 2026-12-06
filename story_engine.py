@@ -1201,6 +1201,10 @@ def check_continuity(story: dict, genre: str = "") -> list[str]:
               "  A narrator who doubts their own memory is deliberate too: only flag facts that contradict each other without a reason."
               if genre == "horror" else
               "- set-ups that are never paid off, a twist that contradicts earlier facts, or a central motive\n"
+              "  or mystery left unexplained; a reveal with no outcome for the central conflict\n"
+              + revenge_seeds.CONTINUITY_NOTE
+              if genre == "revenge" else
+              "- set-ups that are never paid off, a twist that contradicts earlier facts, or a central motive\n"
               "  or mystery left unexplained; a reveal with no outcome for the central conflict")
     user = f"""Check this story for continuity errors that a listener would notice:
 - names, ages, relationships, numbers, dates or places that change partway through

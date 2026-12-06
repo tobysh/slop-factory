@@ -29,6 +29,28 @@ class RevengeSeedTests(unittest.TestCase):
         self.assertIn("Engine:", seen["user"])
         self.assertIn("falsify", seen["user"])
 
+    def test_continuity_check_covers_cohesion_for_revenge_only(self):
+        prompts = {}
+        orig = se.ask_json
+
+        def fake(system, user, *a, **k):
+            prompts.setdefault(len(prompts), user)
+            return {"ok": True, "issues": []}
+        se.ask_json = fake
+        try:
+            story = {"title": "t", "body": "b"}
+            se.check_continuity(story, "revenge")
+            se.check_continuity(story, "aita")
+        finally:
+            se.ask_json = orig
+        self.assertIn("stray plant", prompts[0])
+        self.assertNotIn("stray plant", prompts[1])
+
+    def test_cohesion_rules_and_no_copied_example_lines(self):
+        self.assertIn("It must hang together", revenge_seeds.CRAFT)
+        self.assertIn("present for the key scenes", revenge_seeds.CRAFT)
+        self.assertNotIn("irreplaceable", revenge_seeds.BAIT)
+
 
 if __name__ == "__main__":
     unittest.main()
